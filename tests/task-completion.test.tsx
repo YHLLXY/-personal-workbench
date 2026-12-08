@@ -82,6 +82,15 @@ describe('useTaskActions 统一完成入口', () => {
     })))
   })
 
+  it('完成带学习目标的任务 → 计划项记 goalId / amount，撤销清 done_at 即可回退账本', async () => {
+    const goalTask = { ...PLAIN, id: 'g1', goalId: 'goal1', progressAmount: 5 }
+    const { result } = renderHook(() => useTaskActions(), { wrapper })
+    act(() => result.current.complete(goalTask))
+    await waitFor(() => expect(repository.upsertPlanItem).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: 'g1', goalId: 'goal1', amount: 5, doneAt: expect.any(String),
+    })))
+  })
+
   it('撤销完成 → 把 done_at 清回 null（否则复盘/进度账本会重复计）', async () => {
     vi.mocked(repository.listPlanItems).mockResolvedValueOnce([
       { planDate: todayStr(), taskId: 'r1', title: '每天背单词', goalId: null, amount: null, doneAt: `${todayStr()}T02:00:00.000Z`, movedTo: null, createdAt: '2026-11-26T00:00:00.000Z' },

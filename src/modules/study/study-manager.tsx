@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
-import { CalendarClock, Pencil, Plus, StickyNote, Trash2 } from 'lucide-react'
+import { CalendarClock, Pencil, Plus, StickyNote, Target, Trash2 } from 'lucide-react'
 import { useExams, useExamMutations, daysUntil } from './api'
 import { ExamDialog } from './exam-dialog'
-import GoalManager from './goal-manager'
+import GoalManager, { GoalDialog } from './goal-manager'
+import { StudyToday } from './study-today'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/empty-state'
@@ -15,16 +16,24 @@ export default function StudyManager() {
     <div className="mx-auto max-w-3xl">
       <div className="mb-4">
         <h1 className="text-xl font-bold">学习管理</h1>
-        <p className="text-xs text-muted-foreground mt-0.5">考试倒计时 · 学习目标 · 专注统计</p>
+        <p className="text-xs text-muted-foreground mt-0.5">下一场考试 · 还差多少 · 今天做什么</p>
       </div>
-      <Tabs defaultValue="exams">
-        <TabsList className="max-w-full overflow-x-auto">
-          <TabsTrigger value="exams">考试</TabsTrigger>
-          <TabsTrigger value="goals">学习目标</TabsTrigger>
-        </TabsList>
-        <TabsContent value="exams" className="pt-4"><ExamsPanel /></TabsContent>
-        <TabsContent value="goals" className="pt-4"><GoalManager /></TabsContent>
-      </Tabs>
+      <StudyToday />
+      <details className="mt-4 rounded-2xl border border-border bg-card">
+        <summary className="cursor-pointer list-none px-4 py-3 text-xs text-muted-foreground hover:text-foreground">
+          考试与目标管理（增删改 / 科目筛选 / 往期考试）
+        </summary>
+        <div className="border-t border-border px-4 pb-4 pt-3">
+          <Tabs defaultValue="exams">
+            <TabsList className="max-w-full overflow-x-auto">
+              <TabsTrigger value="exams">考试</TabsTrigger>
+              <TabsTrigger value="goals">学习目标</TabsTrigger>
+            </TabsList>
+            <TabsContent value="exams" className="pt-4"><ExamsPanel /></TabsContent>
+            <TabsContent value="goals" className="pt-4"><GoalManager /></TabsContent>
+          </Tabs>
+        </div>
+      </details>
     </div>
   )
 }
@@ -35,6 +44,8 @@ function ExamsPanel() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<Exam | null>(null)
   const [subject, setSubject] = useState<string | null>(null)
+  const [goalExam, setGoalExam] = useState<string | null>(null)
+  const [goalOpen, setGoalOpen] = useState(false)
 
   const subjects = useMemo(() => [...new Set((exams ?? []).map(e => e.subject).filter((s): s is string => !!s))].sort(), [exams])
   const filtered = (exams ?? []).filter(e => !subject || e.subject === subject)
@@ -63,14 +74,15 @@ function ExamsPanel() {
 <EmptyState className="col-span-2" icon={<CalendarClock />} title={subject ? `「${subject}」暂无考试` : '还没有考试'}
             desc="添加考试后，这里显示倒计时"
             action={<Button size="sm" onClick={() => { setEditing(null); setDialogOpen(true) }}><Plus className="size-4 mr-1" />添加考试</Button>} />
-        ) : sorted.map(e => <ExamCard key={e.id} exam={e} onEdit={() => { setEditing(e); setDialogOpen(true) }} onDelete={() => remove.mutate(e.id)} />)}
+        ) : sorted.map(e => <ExamCard key={e.id} exam={e} onEdit={() => { setEditing(e); setDialogOpen(true) }} onDelete={() => remove.mutate(e.id)} onAddGoal={() => { setGoalExam(e.id); setGoalOpen(true) }} />)}
       </div>
       <ExamDialog open={dialogOpen} onOpenChange={setDialogOpen} editing={editing} />
+      <GoalDialog open={goalOpen} onOpenChange={setGoalOpen} editing={null} defaultExamId={goalExam} />
     </>
   )
 }
 
-function ExamCard({ exam: e, onEdit, onDelete }: { exam: Exam; onEdit: () => void; onDelete: () => void }) {
+function ExamCard({ exam: e, onEdit, onDelete, onAddGoal }: { exam: Exam; onEdit: () => void; onDelete: () => void; onAddGoal: () => void }) {
   const [noteOpen, setNoteOpen] = useState(false)
   const d = daysUntil(e.examDate)
   const urgent = d >= 0 && d <= 7
@@ -96,6 +108,7 @@ function ExamCard({ exam: e, onEdit, onDelete }: { exam: Exam; onEdit: () => voi
         )}
       </div>
       <div className="flex gap-1 shrink-0">
+        <button onClick={onAddGoal} aria-label="加目标" title="给这场考试加目标" className="p-1.5 text-muted-foreground/60 hover:text-primary rounded-lg"><Target className="size-3.5" /></button>
         <button onClick={onEdit} aria-label="编辑" className="p-1.5 text-muted-foreground/60 hover:text-primary rounded-lg"><Pencil className="size-3.5" /></button>
         <button onClick={onDelete} aria-label="删除" className="p-1.5 text-muted-foreground/60 hover:text-destructive rounded-lg"><Trash2 className="size-3.5" /></button>
       </div>

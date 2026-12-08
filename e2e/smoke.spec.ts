@@ -109,7 +109,7 @@ test('收尾（v1.35）：晚间逐条选去向 → 确认 → 明天段可见',
   await sheet.getByText('E2E 收尾二', { exact: true }).locator('..').getByRole('button', { name: '明天', exact: true }).click()
   await expect(sheet.getByText(/明天 2 · 其他日期 0 · 待安排 0 · 将来 0 · 保持 0/)).toBeVisible()
   await sheet.getByRole('button', { name: '应用 2 项调整' }).click()
-  await expect(page.getByText('已应用 2 项调整')).toBeVisible()
+  await expect(sheet.getByText(/已应用 2 项调整/)).toBeVisible()
   await sheet.getByRole('button', { name: '关闭' }).click()
   await page.getByRole('tab', { name: /明天/ }).click()
   await expect(page.locator('[data-flip-id]').getByText('E2E 收尾一')).toBeVisible()
@@ -180,14 +180,17 @@ test('启动动画：不操作则播放结束自动淡出卸载', async ({ brows
 
 test('学习目标：新建 → +10 步进 → 精确进度显示', async ({ page }) => {
   await goto(page, '/study')
-  await page.getByRole('tab', { name: '学习目标' }).click()
-  await page.getByRole('button', { name: '新建目标' }).click()
+  // 考试/目标管理折在二级列表里；首屏是「下一场考试 / 还差多少 / 今天做什么」
+  await page.getByText(/考试与目标管理/).click()
+  const manage = page.locator('details')
+  await manage.getByRole('tab', { name: '学习目标' }).click()
+  await manage.getByRole('button', { name: '新建目标' }).click()
   await page.locator('#goal-title').fill('E2E 刷题')
   await page.locator('#goal-target').fill('50')
   await page.getByRole('button', { name: '创建', exact: true }).click()
-  await expect(page.getByText('E2E 刷题')).toBeVisible()
-  await page.getByLabel('进度 +10').click()
-  await expect(page.getByText('10 / 50')).toBeVisible()
+  await expect(manage.getByText('E2E 刷题')).toBeVisible()
+  await manage.getByLabel('进度 +10').click()
+  await expect(manage.getByText('10 / 50')).toBeVisible()
 })
 
 test('主题切换：一击必变（html.dark 切换）', async ({ page }) => {

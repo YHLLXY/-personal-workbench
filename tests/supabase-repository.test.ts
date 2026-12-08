@@ -196,7 +196,7 @@ describe('SupabaseRepository', () => {
       expect(deleteCalls[0]).toEqual({ table: 'wb_tasks', column: 'id', value: '' })
       // tasks 表 upsert 载荷是 snake_case 列名
       const tasksUpsert = upsertCalls.find(u => u.table === 'wb_tasks')
-      expect(tasksUpsert?.payload).toEqual([{ id: 't1', title: '任务', focus: false, priority: 'low', status: 'todo', due_date: null, due_time: null, tags: [], sort: 1, completed_at: null, created_at: '2026-08-01T00:00:00.000Z', repeat: null, checklist: null, note: null }])
+      expect(tasksUpsert?.payload).toEqual([{ id: 't1', title: '任务', focus: false, priority: 'low', status: 'todo', due_date: null, due_time: null, tags: [], sort: 1, completed_at: null, created_at: '2026-08-01T00:00:00.000Z', repeat: null, checklist: null, note: null, goal_id: null, progress_amount: null }])
       // 只有 tasks 有数据 → 只有 1 次 upsert（其余 10 张空表只清空不写入）
       expect(upsertCalls.length).toBe(1)
     })
@@ -241,6 +241,16 @@ describe('定时提醒（2026-08-08）', () => {
     setRows('wb_tasks', [{ id: 't1', title: '任务', focus: false, priority: 'low', status: 'todo', due_date: '2026-08-08', due_time: '09:30', tags: [], sort: 1, completed_at: null, created_at: '2026-08-01T00:00:00.000Z' }])
     const tasks = await repo.listTasks()
     expect(tasks[0].dueTime).toBe('09:30')
+  })
+
+  it('任务映射并写入学习目标归属与推进量（goal_id / progress_amount）', async () => {
+    setRows('wb_tasks', [{ id: 't1', title: '任务', focus: false, priority: 'low', status: 'todo', due_date: '2026-12-08', tags: [], sort: 1, goal_id: 'g1', progress_amount: 5, completed_at: null, created_at: '2026-08-01T00:00:00.000Z' }])
+    const [row] = await repo.listTasks()
+    expect(row.goalId).toBe('g1')
+    expect(row.progressAmount).toBe(5)
+    await repo.createTask({ title: 'x', goalId: 'g2', progressAmount: 3 })
+    expect(insertCalls[0]).toHaveProperty('goal_id', 'g2')
+    expect(insertCalls[0]).toHaveProperty('progress_amount', 3)
   })
 
   it('旧行 focus_date 不再映射进领域对象（焦点改为全局星标）', async () => {

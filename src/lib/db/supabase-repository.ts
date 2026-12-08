@@ -7,7 +7,7 @@ import { assertNoCycle } from './folder-tree'
 type Row = Record<string, unknown>
 
 function taskFromRow(r: Row): Task {
-  return { id: String(r.id), title: String(r.title), focus: Boolean(r.focus), priority: r.priority as Task['priority'], status: r.status as Task['status'], dueDate: r.due_date as string | null, dueTime: r.due_time as string | null, tags: (r.tags as string[]) ?? [], sort: Number(r.sort ?? 0), completedAt: r.completed_at ? new Date(String(r.completed_at)).toISOString() : null, createdAt: String(r.created_at), repeat: (r.repeat as TaskRepeat | null) ?? null, checklist: (r.checklist as ChecklistItem[] | null) ?? undefined, note: (r.note as string | null) ?? null }
+  return { id: String(r.id), title: String(r.title), focus: Boolean(r.focus), priority: r.priority as Task['priority'], status: r.status as Task['status'], dueDate: r.due_date as string | null, dueTime: r.due_time as string | null, tags: (r.tags as string[]) ?? [], sort: Number(r.sort ?? 0), completedAt: r.completed_at ? new Date(String(r.completed_at)).toISOString() : null, createdAt: String(r.created_at), repeat: (r.repeat as TaskRepeat | null) ?? null, checklist: (r.checklist as ChecklistItem[] | null) ?? undefined, note: (r.note as string | null) ?? null, goalId: (r.goal_id as string | null) ?? null, progressAmount: r.progress_amount == null ? null : Number(r.progress_amount) }
 }
 function habitFromRow(r: Row): Habit { return { id: String(r.id), name: String(r.name), icon: String(r.icon), color: String(r.color), targetPerDay: Number(r.target_per_day), active: Boolean(r.active), createdAt: String(r.created_at) } }
 function logFromRow(r: Row): HabitLog { return { id: String(r.id), habitId: String(r.habit_id), logDate: String(r.log_date), count: Number(r.count) } }
@@ -100,7 +100,7 @@ function pushSubFromRow(r: Row): PushSubscriptionRow {
   return { id: String(r.id), endpoint: String(r.endpoint), keysP256dh: String(r.keys_p256dh), keysAuth: String(r.keys_auth), userAgent: r.user_agent as string | null, createdAt: String(r.created_at) }
 }
 
-function taskToRow(t: Task) { return { id: t.id, title: t.title, focus: t.focus, priority: t.priority, status: t.status, due_date: t.dueDate, due_time: t.dueTime, tags: t.tags, sort: t.sort, completed_at: t.completedAt, created_at: t.createdAt, repeat: t.repeat ?? null, checklist: t.checklist ?? null, note: t.note ?? null } }
+function taskToRow(t: Task) { return { id: t.id, title: t.title, focus: t.focus, priority: t.priority, status: t.status, due_date: t.dueDate, due_time: t.dueTime, tags: t.tags, sort: t.sort, completed_at: t.completedAt, created_at: t.createdAt, repeat: t.repeat ?? null, checklist: t.checklist ?? null, note: t.note ?? null, goal_id: t.goalId ?? null, progress_amount: t.progressAmount ?? null } }
 function habitToRow(h: Habit) { return { id: h.id, name: h.name, icon: h.icon, color: h.color, target_per_day: h.targetPerDay, active: h.active, created_at: h.createdAt } }
 function logToRow(l: HabitLog) { return { id: l.id, habit_id: l.habitId, log_date: l.logDate, count: l.count } }
 function focusToRow(s: FocusSession) { return { id: s.id, start_at: s.startAt, minutes: s.minutes, note: s.note, task_id: s.taskId ?? null } }
@@ -143,12 +143,12 @@ export class SupabaseRepository implements WorkbenchRepository {
   async createTask(input: TaskInput) {
     // sort 烘焙公式见 types.bakeTaskSort（迁移 011 / local 惰性归一化同款）
     // note 条件写入：迁移 012 执行前不发 note 键（部署窗口安全，v1.24 教训——无差别写新列曾把云端 createTask 打断 5 天）
-    const { data, error } = await this.sb.from('wb_tasks').insert({ id: genId(), title: input.title, focus: input.focus ?? false, priority: input.priority ?? 'medium', status: input.status ?? 'todo', due_date: input.dueDate ?? null, due_time: input.dueTime ?? null, tags: input.tags ?? [], sort: bakeTaskSort(input.priority ?? 'medium'), repeat: input.repeat ?? null, checklist: input.checklist ?? null, ...(input.note ? { note: input.note } : {}) }).select().single()
+    const { data, error } = await this.sb.from('wb_tasks').insert({ id: genId(), title: input.title, focus: input.focus ?? false, priority: input.priority ?? 'medium', status: input.status ?? 'todo', due_date: input.dueDate ?? null, due_time: input.dueTime ?? null, tags: input.tags ?? [], sort: bakeTaskSort(input.priority ?? 'medium'), repeat: input.repeat ?? null, checklist: input.checklist ?? null, goal_id: input.goalId ?? null, progress_amount: input.progressAmount ?? null, ...(input.note ? { note: input.note } : {}) }).select().single()
     if (error) throw error; return taskFromRow(data)
   }
   async updateTask(id: string, p: Partial<Task>) {
     // 注意：去掉冗余的 p.status !== 'done'（TS2367：第一分支已排除 'done'，后续比较类型无重叠；与 local-repository 逻辑一致）
-    const { data, error } = await this.sb.from('wb_tasks').update({ title: p.title, focus: p.focus, priority: p.priority, status: p.status, due_date: p.dueDate, due_time: p.dueTime, tags: p.tags, sort: p.sort, completed_at: p.status === 'done' ? new Date().toISOString() : p.status !== undefined ? null : p.completedAt, repeat: p.repeat, checklist: p.checklist, note: p.note }).eq('id', id).select().single()
+    const { data, error } = await this.sb.from('wb_tasks').update({ title: p.title, focus: p.focus, priority: p.priority, status: p.status, due_date: p.dueDate, due_time: p.dueTime, tags: p.tags, sort: p.sort, completed_at: p.status === 'done' ? new Date().toISOString() : p.status !== undefined ? null : p.completedAt, repeat: p.repeat, checklist: p.checklist, note: p.note, goal_id: p.goalId, progress_amount: p.progressAmount }).eq('id', id).select().single()
     if (error) throw error; return taskFromRow(data)
   }
   async deleteTask(id: string) { const { error } = await this.sb.from('wb_tasks').delete().eq('id', id); if (error) throw error }

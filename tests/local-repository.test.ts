@@ -12,6 +12,15 @@ describe('LocalRepository', () => {
     expect((await repo.listTasks())[0].title).toBe('完成作业')
   })
 
+  it('任务贯通学习目标归属与推进量（goalId / progressAmount）', async () => {
+    const t = await repo.createTask({ title: '推进目标', goalId: 'g1', progressAmount: 5 })
+    expect(t.goalId).toBe('g1')
+    expect(t.progressAmount).toBe(5)
+    const [read] = await repo.listTasks()
+    expect(read.goalId).toBe('g1')
+    expect(read.progressAmount).toBe(5)
+  })
+
   it('任务备注（v1.25）：创建带 note 读回；不带 note 键的 patch 不抹已存备注', async () => {
     const t = await repo.createTask({ title: '带备注任务', note: '先查资料再动手' })
     expect(t.note).toBe('先查资料再动手')

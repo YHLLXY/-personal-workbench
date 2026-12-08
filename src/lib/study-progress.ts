@@ -42,6 +42,22 @@ export function calibrateBase(goal: StudyGoal, items: PlanItem[], desired: numbe
   return clamp(desired - auto, 0, goal.target)
 }
 
+/** 含当天在内还剩几天（YYYY-MM-DD 纯字符串运算）。今天截止 = 1，不是 0 */
+export function daysLeftInclusive(deadline: string, today: string): number {
+  const [dy, dm, dd] = deadline.split('-').map(Number)
+  const [ty, tm, td] = today.split('-').map(Number)
+  return Math.max(0, Math.round((Date.UTC(dy, dm - 1, dd) - Date.UTC(ty, tm - 1, td)) / 86_400_000) + 1)
+}
+
+/** 今日建议推进量：剩余量 ÷ 含当天的可用天数，向上取整；最后一天封顶剩余量。
+ *  截止日已过 / 没有截止日时返回 null（页面显示「重新排期」或让用户手填本次量）。 */
+export function suggestedDaily(target: number, done: number, deadline: string | null, today: string): number | null {
+  const remain = Math.max(target - done, 0)
+  if (remain === 0) return 0
+  if (!deadline || deadline < today) return null
+  return Math.min(remain, Math.ceil(remain / daysLeftInclusive(deadline, today)))
+}
+
 /** 完成率百分比（target 为 0 时给 0，不产生 NaN） */
 export function progressPercent(goal: StudyGoal, items: PlanItem[]): number {
   if (goal.target <= 0) return 0

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { PlanItem, StudyGoal } from '../src/lib/db/types'
-import { autoProgress, calibrateBase, displayProgress, progressPercent } from '../src/lib/study-progress'
+import { autoProgress, calibrateBase, daysLeftInclusive, displayProgress, progressPercent, suggestedDaily } from '../src/lib/study-progress'
 
 const goal: StudyGoal = { id: 'g1', title: '复习 1100 个单词', target: 1100, progress: 100, deadline: null, status: 'active', note: null, completedAt: null }
 function item(over: Partial<PlanItem> & { taskId: string }): PlanItem {
@@ -65,5 +65,22 @@ describe('progressPercent', () => {
   it('百分比四舍五入；target=0 不产生 NaN', () => {
     expect(progressPercent(goal, [item({ taskId: 'a', doneAt: '2026-11-27T10:00:00.000Z' })])).toBe(11)
     expect(progressPercent({ ...goal, target: 0 }, [])).toBe(0)
+  })
+})
+
+describe('suggestedDaily（今日建议量）', () => {
+  it('剩余 20、今天 12-07、截止 12-10（含首尾 4 天）→ 5', () => {
+    expect(daysLeftInclusive('2026-12-10', '2026-12-07')).toBe(4)
+    expect(suggestedDaily(100, 80, '2026-12-10', '2026-12-07')).toBe(5)
+  })
+  it('最后一天封顶剩余量，不会超过目标', () => {
+    expect(suggestedDaily(100, 80, '2026-12-07', '2026-12-07')).toBe(20)
+  })
+  it('没有截止日或已过期 → null（让用户手填 / 重新排期）', () => {
+    expect(suggestedDaily(100, 80, null, '2026-12-07')).toBeNull()
+    expect(suggestedDaily(100, 80, '2026-12-06', '2026-12-07')).toBeNull()
+  })
+  it('已完成时给 0', () => {
+    expect(suggestedDaily(100, 100, '2026-12-10', '2026-12-07')).toBe(0)
   })
 })

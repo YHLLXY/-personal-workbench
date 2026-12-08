@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Check, CheckCircle2, Minus, Pencil, Plus, PlusCircle, RotateCcw, Target, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useStudyGoals, useStudyGoalMutations } from './goals-api'
-import { daysUntil } from './api'
+import { daysUntil, useExams } from './api'
 import { useTaskMutations } from '@/modules/overview/api'
 import { todayStr } from '@/lib/db/types'
 import { celebrate } from '@/lib/celebrate'
@@ -12,11 +13,12 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { localDateOfISO, type StudyGoal } from '@/lib/db/types'
 import { usePlanItems } from '@/modules/overview/day-plan-api'
-import { calibrateBase, displayProgress } from '@/lib/study-progress'
+import { calibrateBase, displayProgress, suggestedDaily } from '@/lib/study-progress'
 
 /** 学习目标管理：进度步进（±1/+5/+10/精确设置）+ 截止速率倒推 + 里程碑庆祝 + 完成归档 + 删除 */
 export default function GoalManager() {
@@ -30,20 +32,28 @@ export default function GoalManager() {
   const [dialogOpen, setDialogOpen] = useState(false)
   // 拆解防重复：每目标每次会话只允许生成一条今日任务
   const brokenRef = useRef(new Set<string>())
+  const [amounts, setAmounts] = useState<Record<string, string>>({})
+  const [created, setCreated] = useState<Record<string, string>>({})
   const [editing, setEditing] = useState<StudyGoal | null>(null)
   // 精确设置进度：editingId 指向正在内联编辑的目标，draft 为输入草稿
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
 
-  /** 目标拆解到今日待办：按合理步长生成一条今日任务（目标量≥10 步长 5，否则 1），只推进剩余量。
-   *  v1.36：任务带上 goalId + progressAmount，完成它时计划项会把这笔量记进目标进度（不再靠"猜标题"）。 */
-  function breakDown(g: StudyGoal) {
+  /** 目标拆解到今日待办：默认用「剩余 ÷ 含当天可用天数」的建议量，用户可改。
+   *  任务带 goalId + progressAmount，完成它时计划项会把这一笔量记进目标进度（不再靠"猜标题"）。 */
+  function breakDown(g: StudyGoal, raw: string) {
     if (brokenRef.current.has(g.id) || createTask.isPending) return
     const remain = Math.max(g.target - view(g).value, 0)
     if (remain === 0) return
-    const step = Math.min(g.target >= 10 ? 5 : 1, remain)
+    const wanted = Math.floor(Number(raw))
+    const fallback = suggestedDaily(g.target, view(g).value, g.deadline, todayStr()) ?? remain
+    const step = Math.min(Math.max(Number.isFinite(wanted) && wanted > 0 ? wanted : fallback, 1), remain)
     createTask.mutate({ title: `【目标】${g.title} · 推进 ${step}`, dueDate: todayStr(), goalId: g.id, progressAmount: step }, {
-      onSuccess: () => { brokenRef.current.add(g.id); toast.success('已加入今日待办') },
+      onSuccess: (task) => {
+        brokenRef.current.add(g.id)
+        setCreated(prev => ({ ...prev, [g.id]: task.id }))
+        toast.success(`已加入今天：推进 ${step}`, { description: '去任务页就能看到这条任务' })
+      },
       onError: () => toast.error('添加失败'),
     })
   }
@@ -98,6 +108,8 @@ export default function GoalManager() {
             const shown = view(g)
             const pct = Math.min(100, Math.round((shown.value / Math.max(g.target, 1)) * 100))
             const done = g.status === 'done'
+            const suggested = suggestedDaily(g.target, shown.value, g.deadline, todayStr())
+            const amountDraft = amounts[g.id] ?? (suggested == null ? '' : String(suggested))
             return (
               <div key={g.id} className={cn('bg-card border border-border rounded-2xl p-4', done && 'opacity-60')}>
                 <div className="flex items-start gap-2">
@@ -130,23 +142,31 @@ export default function GoalManager() {
                       {g.deadline && !done && (() => {
                         const d = daysUntil(g.deadline)
                         const remain = Math.max(g.target - shown.value, 0)
-                        if (d < 0) return <span className="text-destructive font-medium">已逾期 {Math.abs(d)} 天</span>
+                        if (d < 0) return <span className="text-destructive font-medium">已逾期 {Math.abs(d)} 天 · 请重新排期</span>
                         if (remain === 0) return <span>进度已满 · 截止 {g.deadline}</span>
                         if (d === 0) return <span className="text-amber-600 dark:text-amber-400 font-medium">今天截止 · 还差 {remain}</span>
-                        return <span>截止 {g.deadline} · 剩 {d} 天，每天约 {Math.ceil(remain / d)}</span>
+                        return <span>截止 {g.deadline} · 剩 {d} 天，今天建议 {suggested ?? 1}</span>
                       })()}
                       {g.deadline && done && <span>截止 {g.deadline}</span>}
                       {done && g.completedAt && <span>完成于 {localDateOfISO(g.completedAt)}</span>}
                       {g.note && <span className="truncate max-w-[16rem]">备注：{g.note}</span>}
                       {/* 自动那部分要明示来源，否则用户会觉得"数字自己会动"（v1.36 学习联动） */}
                       {shown.auto > 0 && <span className="text-primary/80">自动 +{shown.auto}</span>}
-                      {!done && shown.value < g.target && (
-                        <button onClick={() => breakDown(g)} disabled={createTask.isPending}
-                          className="text-primary hover:underline underline-offset-2 disabled:opacity-50">
-                          + 拆解到今日待办
-                        </button>
-                      )}
                     </div>
+                    {!done && shown.value < g.target && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] text-muted-foreground">今天建议</span>
+                        <Input type="number" min={1} max={Math.max(g.target - shown.value, 1)} value={amountDraft}
+                          onChange={e => setAmounts(prev => ({ ...prev, [g.id]: e.target.value }))}
+                          aria-label={`${g.title} 本次推进量`} placeholder="本次量" className="h-7 w-16 text-xs font-numeric" />
+                        <Button size="sm" variant="outline" className="h-7 text-xs"
+                          disabled={!amountDraft || createTask.isPending || Boolean(created[g.id])}
+                          onClick={() => breakDown(g, amountDraft)}>
+                          {created[g.id] ? '已加入今天' : '生成今日任务'}
+                        </Button>
+                        {created[g.id] && <Link to="/tasks" className="text-[10px] text-primary hover:underline">去任务页查看</Link>}
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-col items-end gap-1 shrink-0">
                     {!done ? (
@@ -180,12 +200,20 @@ export default function GoalManager() {
   )
 }
 
-function GoalDialog({ open, onOpenChange, editing }: { open: boolean; onOpenChange: (v: boolean) => void; editing: StudyGoal | null }) {
+export function GoalDialog({ open, onOpenChange, editing, defaultExamId }: {
+  open: boolean
+  onOpenChange: (v: boolean) => void
+  editing: StudyGoal | null
+  /** 从某场考试进入时预选 examId */
+  defaultExamId?: string | null
+}) {
   const { create, update } = useStudyGoalMutations()
+  const { data: exams } = useExams()
   const [title, setTitle] = useState('')
   const [target, setTarget] = useState('100')
   const [deadline, setDeadline] = useState('')
   const [note, setNote] = useState('')
+  const [examId, setExamId] = useState('none')
 
   useEffect(() => {
     if (open) {
@@ -193,8 +221,9 @@ function GoalDialog({ open, onOpenChange, editing }: { open: boolean; onOpenChan
       setTarget(String(editing?.target ?? 100))
       setDeadline(editing?.deadline ?? '')
       setNote(editing?.note ?? '')
+      setExamId(editing?.examId ?? defaultExamId ?? 'none')
     }
-  }, [open, editing])
+  }, [open, editing, defaultExamId])
 
   // 提交防连击：云端 insert 有网络往返，等待期间再点会重复创建（2026-08 线上反馈：一设一个变两个）
   const pending = create.isPending || update.isPending
@@ -202,7 +231,7 @@ function GoalDialog({ open, onOpenChange, editing }: { open: boolean; onOpenChan
   function submit() {
     if (!title.trim() || pending) return
     const num = Math.max(1, Math.floor(Number(target) || 100))
-    const input = { title: title.trim(), target: num, deadline: deadline || null, note: note.trim() || null }
+    const input = { title: title.trim(), target: num, deadline: deadline || null, note: note.trim() || null, examId: examId === 'none' ? null : examId }
     const onDone = () => onOpenChange(false)
     if (editing) update.mutate({ id: editing.id, patch: input }, { onSuccess: onDone })
     else create.mutate(input, { onSuccess: onDone })
@@ -215,6 +244,16 @@ function GoalDialog({ open, onOpenChange, editing }: { open: boolean; onOpenChan
           <div className="space-y-1.5"><Label htmlFor="goal-title">目标名称</Label><Input id="goal-title" value={title} onChange={e => setTitle(e.target.value)} placeholder="如：刷完 100 道高数题" /></div>
           <div className="space-y-1.5"><Label htmlFor="goal-target">目标量</Label><Input id="goal-target" type="number" min={1} value={target} onChange={e => setTarget(e.target.value)} /></div>
           <div className="space-y-1.5"><Label htmlFor="goal-deadline">截止日（可选）</Label><Input id="goal-deadline" type="date" value={deadline} onChange={e => setDeadline(e.target.value)} /></div>
+          <div className="space-y-1.5">
+            <Label>所属考试（可选）</Label>
+            <Select value={examId} onValueChange={v => setExamId(String(v))} items={{ none: '独立目标（不属于考试）', ...Object.fromEntries((exams ?? []).map(e => [e.id, e.title])) }}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">独立目标（不属于考试）</SelectItem>
+                {(exams ?? []).map(e => <SelectItem key={e.id} value={e.id}>{e.title}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
           <div className="space-y-1.5"><Label htmlFor="goal-note">备注（可选）</Label><Textarea id="goal-note" value={note} onChange={e => setNote(e.target.value)} rows={2} placeholder="怎么拆解？每天做多少？" /></div>
           <Button className="w-full" onClick={submit} disabled={!title.trim() || pending}>{pending ? '保存中…' : editing ? '保存' : '创建'}</Button>
         </div>
