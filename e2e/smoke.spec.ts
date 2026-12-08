@@ -101,15 +101,16 @@ test('收尾（v1.35）：晚间逐条选去向 → 确认 → 明天段可见',
     await page.getByLabel('任务内容').fill(title)
     await page.getByRole('button', { name: '添加', exact: true }).click()
   }
-  // 默认「保持」→ 确认禁用；逐条选「明天」后计数与确认一起变
+  // 默认「留在今天」→ 主按钮是完成整理；逐条选「明天」后才出现「应用 2 项调整」
   await page.getByRole('button', { name: '收尾', exact: true }).click()
   const sheet = page.getByRole('dialog')
-  await expect(sheet.getByRole('button', { name: '确认' })).toBeDisabled()
+  await expect(sheet.getByRole('button', { name: '完成整理' })).toBeVisible()
   await sheet.getByText('E2E 收尾一', { exact: true }).locator('..').getByRole('button', { name: '明天', exact: true }).click()
   await sheet.getByText('E2E 收尾二', { exact: true }).locator('..').getByRole('button', { name: '明天', exact: true }).click()
-  await expect(sheet.getByText(/将移动 2 项/)).toBeVisible()
-  await sheet.getByRole('button', { name: '确认' }).click()
-  await expect(page.getByText('已处理 2 项')).toBeVisible()
+  await expect(sheet.getByText(/明天 2 · 其他日期 0 · 待安排 0 · 将来 0 · 保持 0/)).toBeVisible()
+  await sheet.getByRole('button', { name: '应用 2 项调整' }).click()
+  await expect(page.getByText('已应用 2 项调整')).toBeVisible()
+  await sheet.getByRole('button', { name: '关闭' }).click()
   await page.getByRole('tab', { name: /明天/ }).click()
   await expect(page.locator('[data-flip-id]').getByText('E2E 收尾一')).toBeVisible()
   await expect(page.locator('[data-flip-id]').getByText('E2E 收尾二')).toBeVisible()

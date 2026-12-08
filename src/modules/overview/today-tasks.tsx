@@ -429,7 +429,7 @@ export default function TodayTasks() {
         )
       )}
       <TaskDialog open={dialogOpen} onOpenChange={setDialogOpen} editing={editing} />
-      <EveningWrapUp open={wrapOpen} onOpenChange={setWrapOpen} tasks={todayList} />
+      <EveningWrapUp open={wrapOpen} onOpenChange={setWrapOpen} tasks={todayList} stats={planStats} planError={planError} />
       {/* 操作面板：卡片上只剩 ⋯ 一个入口，改期/延期/搁置/清单/编辑/删除都在这里（v1.35 任务卡 v2） */}
       <TaskActionsSheet
         task={active}

@@ -46,14 +46,19 @@ export function usePlanMaterialize(tasks: Task[] | undefined, items: PlanItem[] 
  * 全部 fire-and-forget + 静默降级：计划项是"事实记录"，不是主状态。
  * 任务本身的完成先落库，计划项写失败只影响复盘精度，不影响用户手上这件事。
  */
+export type PlanWriteResult = { ok: true } | { ok: false }
+
 export function usePlanWrites() {
   const qc = useQueryClient()
-  async function run(fn: () => Promise<unknown>) {
+  /** 写计划项并返回结果：普通入口忽略返回值；晚间收尾据此区分「任务成功但统计未同步」 */
+  async function run(fn: () => Promise<unknown>): Promise<PlanWriteResult> {
     try {
       await fn()
       void qc.invalidateQueries({ queryKey: planKeys.all })
+      return { ok: true }
     } catch (err) {
       console.warn('[day-plan] 计划项写入失败，已静默降级', err)
+      return { ok: false }
     }
   }
   return {
