@@ -3,10 +3,8 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { todayStr } from '../src/lib/db/types'
-import { addDays } from '../src/lib/repeat'
 
 const TODAY = todayStr()
-const TOMORROW = addDays(TODAY, 1)
 
 /** 受控仓储：任务与计划项都存在内存里，改期/完成回读后页面能真的变化 */
 const { state } = vi.hoisted(() => ({

@@ -64,7 +64,7 @@ tests/            vitest（组件测试 jsdom + 纯函数测试；无云端 env 
 ## 领域术语表
 
 - **打卡归属单一入口**：`GrowthAction.habitId` 绑定的习惯只在「自我提升」打卡；健康模块三入口（今日打卡/快速打卡/习惯管理）用 `src/modules/health/derive.ts` 过滤。归属判定是**结构关系**（任意状态的绑定都算），与行动 active/paused 无关。
-- **今日口径**：`isTodayScope`（overview/api.ts）= 仅今日到期或今日焦点；历史逾期单独提示，绝不混入今日统计。
+- **今日口径**：`isTodayScope`（overview/api.ts）= 仅 `dueDate` 等于用户本地今天；焦点与「进行中」只是跨日期筛选条件，历史逾期单独提示，绝不混入今日统计。
 - **门户口**：知识库 `30-项目/<dir>/<dir> - 门户口.md`，项目页的只读数据源；`dir` 字段=知识库目录名（≠ frontmatter 的 project 名），详情按 dir 寻址。
 - **本地模式 / 云端模式**：无 supabase env → `isCloudMode=false` → LocalRepository（测试全部跑这条链）；有 env → SupabaseRepository。**两边行为必须同步改**。
 - **体积体检（2026-11-16 起，不再是红线）**：`npm run check:bundle` 从「预算门禁」降级为「烟雾报警器」——
