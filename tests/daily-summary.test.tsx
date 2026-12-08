@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
-import { daysBetween, daysLabel } from '../src/app/daily-summary'
+import { daysBetween, daysLabel } from '../src/lib/day-distance'
 import { greeting } from '../src/lib/greeting'
 import { todayStr } from '../src/lib/db/types'
 
