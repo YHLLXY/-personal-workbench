@@ -7,7 +7,7 @@ const Y = '2026-11-25'
 
 function task(over: Partial<Task> & { id: string }): Task {
   return {
-    title: '任务', focus: false, focusDate: null, priority: 'medium', status: 'todo',
+    title: '任务', focus: false, priority: 'medium', status: 'todo',
     dueDate: null, dueTime: null, tags: [], sort: 1, completedAt: null, createdAt: '2026-11-01T00:00:00.000Z',
     ...over,
   } as Task
@@ -17,10 +17,10 @@ function item(over: Partial<PlanItem> & { planDate: string; taskId: string }): P
 }
 
 describe('plansOnDate', () => {
-  it('当天到期 / 当天焦点 / 进行中 都进当天计划', () => {
+  it('只看 dueDate：当天到期进计划；焦点与进行中不再把其他日期拉进来', () => {
     expect(plansOnDate(task({ id: 'a', dueDate: T }), T)).toBe(true)
-    expect(plansOnDate(task({ id: 'b', focus: true, focusDate: T }), T)).toBe(true)
-    expect(plansOnDate(task({ id: 'c', status: 'doing' }), T)).toBe(true)
+    expect(plansOnDate(task({ id: 'b', focus: true }), T)).toBe(false)
+    expect(plansOnDate(task({ id: 'c', status: 'doing' }), T)).toBe(false)
   })
   it('明天到期、无日期待安排、将来（someday）都不进今天', () => {
     expect(plansOnDate(task({ id: 'd', dueDate: '2026-11-27' }), T)).toBe(false)

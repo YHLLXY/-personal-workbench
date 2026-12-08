@@ -6,9 +6,11 @@ import { Link } from 'react-router-dom'
 import { ArrowRight, CalendarDays, ClipboardList, Sparkles } from 'lucide-react'
 import { RichText } from '@/components/rich-text'
 import { useTasks, todayTasks } from '@/modules/overview/api'
+import { usePlanItems } from '@/modules/overview/day-plan-api'
+import { statsForDate } from '@/lib/day-plan'
 import { useTaskActions } from '@/modules/overview/use-task-actions'
 import { useExamsSoon } from '@/modules/study/api'
-import { todayStr, localDateOfISO } from '@/lib/db/types'
+import { todayStr } from '@/lib/db/types'
 import { CHANGELOG } from './changelog'
 import { greeting } from '@/lib/greeting'
 import { daysBetween, daysLabel } from '@/lib/day-distance'
@@ -22,6 +24,7 @@ function fmtDate(ymd: string): string {
 
 export default function DailySummary() {
   const { data: tasks, isLoading: tasksLoading } = useTasks()
+  const { data: planItems, isError: planError } = usePlanItems()
   const { data: exams, isLoading: examsLoading } = useExamsSoon()
   // 完成走唯一入口（v1.35）：这里原先直接写 status:'done'，会把重复任务的整条序列终结掉
   const { complete } = useTaskActions()
@@ -39,14 +42,10 @@ export default function DailySummary() {
     setOpen(true)
   }, [tasksLoading, examsLoading, tasks, exams, today])
 
-  // 今日已完成：按实际完成日期统计（逾期任务今天完成、焦点任务等都能计入）
-  const doneToday = useMemo(
-    () => (tasks ?? []).filter(t => t.status === 'done' && t.completedAt && localDateOfISO(t.completedAt) === today).length,
-    [tasks, today],
-  )
+  // 与首页 KPI / 每日汇总同一份计划日快照；快照不可用时只降级统计，不挡任务列表
+  const plan = planItems ? statsForDate(planItems, today) : null
   const pendingList = useMemo(() => todayTasks(tasks ?? [], today), [tasks, today])
-  const totalToday = doneToday + pendingList.length
-  const percent = totalToday === 0 ? 0 : Math.round((doneToday / totalToday) * 100)
+  const percent = plan && plan.planned > 0 ? (plan.done / plan.planned) * 100 : 0
   const upcoming = (exams ?? []).slice(0, 3)
   const latest = CHANGELOG[0]
 
@@ -66,36 +65,38 @@ export default function DailySummary() {
         </DialogHeader>
         <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] sm:gap-6">
           <div className="min-w-0 space-y-4">
-            {/* 今日待办 */}
+            {/* 今日计划 */}
             <section>
               <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-                <ClipboardList className="size-4 text-primary" /> 今日待办
+                <ClipboardList className="size-4 text-primary" /> 今日计划
               </h3>
-              {totalToday === 0 ? (
+              {planError ? (
+                <p className="mt-1.5 text-sm text-destructive">计划统计暂不可用</p>
+              ) : !plan ? (
+                <p className="mt-1.5 text-sm text-muted-foreground">计划统计加载中…</p>
+              ) : plan.planned === 0 && pendingList.length === 0 ? (
                 <p className="mt-1.5 text-sm text-muted-foreground">今天没有安排任务</p>
-              ) : (
-                <>
-                  <div className="mt-2 flex items-center gap-2">
-                    <Progress value={percent} className="h-2 flex-1" />
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      已完成 {doneToday}/{totalToday}
-                    </span>
-                  </div>
-                  {pendingList.length > 0 && (
-                    <ul className="mt-2 space-y-1">
-                      {pendingList.map(t => (
-                        <li key={t.id} className="flex items-center gap-2 py-0.5 text-sm">
-                          <Checkbox onCheckedChange={() => complete(t)} />
-                          {/* min-w-0 不能省：少了它，不换行标题会把整个弹窗顶宽（v1.32 的横向滚动条） */}
-                          <span className="min-w-0 flex-1 truncate">{t.title}</span>
-                          {t.dueTime && (
-                            <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t.dueTime}</span>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </>
+              ) : plan.planned > 0 ? (
+                <div className="mt-2 flex items-center gap-2">
+                  <Progress value={percent} className="h-2 flex-1" />
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    已完成 {plan.done}/{plan.planned}{plan.moved > 0 ? ` · 改期 ${plan.moved}` : ''}
+                  </span>
+                </div>
+              ) : null}
+              {pendingList.length > 0 && (
+                <ul className="mt-2 space-y-1">
+                  {pendingList.map(t => (
+                    <li key={t.id} className="flex items-center gap-2 py-0.5 text-sm">
+                      <Checkbox onCheckedChange={() => complete(t)} />
+                      {/* min-w-0 不能省：少了它，不换行标题会把整个弹窗顶宽（v1.32 的横向滚动条） */}
+                      <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                      {t.dueTime && (
+                        <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t.dueTime}</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
               )}
             </section>
 

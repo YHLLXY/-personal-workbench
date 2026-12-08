@@ -15,7 +15,6 @@ export interface Task {
   status: 'todo' | 'doing' | 'done' | 'someday'
   dueDate: string | null   // YYYY-MM-DD
   dueTime: string | null  // HH:mm 可选，到期提醒时间
-  focusDate: string | null // YYYY-MM-DD，焦点绑定日期（今日焦点只在其绑定日显示）
   tags: string[]
   sort: number
   completedAt: string | null
@@ -26,7 +25,7 @@ export interface Task {
   goalId?: string | null        // v1.36 学习目标归属（迁移 020）；缺省 = 与目标无关的普通任务
   progressAmount?: number | null // v1.36 完成时推进多少目标进度（迁移 020）；缺省 = 按 1 计
 }
-export interface TaskInput { title: string; focus?: boolean; priority?: Task['priority']; status?: Task['status']; dueDate?: string | null; dueTime?: string | null; focusDate?: string | null; tags?: string[]; repeat?: TaskRepeat | null; checklist?: ChecklistItem[]; note?: string | null; goalId?: string | null; progressAmount?: number | null }
+export interface TaskInput { title: string; focus?: boolean; priority?: Task['priority']; status?: Task['status']; dueDate?: string | null; dueTime?: string | null; tags?: string[]; repeat?: TaskRepeat | null; checklist?: ChecklistItem[]; note?: string | null; goalId?: string | null; progressAmount?: number | null }
 
 export interface Habit { id: string; name: string; icon: string; color: string; targetPerDay: number; active: boolean; createdAt: string }
 export interface HabitLog { id: string; habitId: string; logDate: string; count: number }

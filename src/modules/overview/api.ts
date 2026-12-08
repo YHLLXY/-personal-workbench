@@ -42,23 +42,21 @@ export function useTaskMutations() {
   }
 }
 
-/** 今日口径：今日到期、今日焦点，或**标记为「进行中」**（v1.31 补语义）。
- *  历史逾期不计入今日统计，逾期走单独提示（2026-08 反馈：8/8 混入积压旧任务）。
- *  为什么把 doing 纳进来：在此之前 doing 只影响今日区的排序档位、不影响任何过滤 —— 一个任务是「进行中」
- *  但日期不是今天时，它在今日待办里**完全看不见**，等于标了个找不到的标记。现在它的含义是
- *  「正在推进、要天天看到」，因此必须出现在今日区。 */
+/** 今日口径：只看 dueDate 是否落在今天。
+ *  焦点与「进行中」都只是跨日期筛选条件，不再把其他日期的任务拉进今日统计；
+ *  历史逾期单独提示（2026-08 反馈：8/8 混入积压旧任务）。 */
 export function isTodayScope(t: Task, today: string): boolean {
-  return t.dueDate === today || (t.focus && t.focusDate === today) || t.status === 'doing'
+  return t.dueDate === today
 }
 
-/** 今日任务（今日到期 + 今日焦点 + 已过期未完成，不含已完成）。
+/** 今日任务（仅今日到期、未完成）。
  *  过滤用 isDoneForToday 而非 status：repeat 任务逾期补完成时 dueDate 会被「跳过不补」推到今天，
  *  只按 status 过滤会同任务同帧出现在今日区和已完成区（v1.24）。
  *  v1.24 排序语义：焦点 → doing → sort 降序（手动拖拽序）。优先级圆点降为纯视觉信息，
  *  存量优先级已由迁移 011 / 本地惰性归一化烘进 sort（types.bakeTaskSort），默认序与旧 UI 一致 */
 export function todayTasks(tasks: Task[], today: string): Task[] {
   return tasks
-    .filter(t => !isDoneForToday(t, today) && (isTodayScope(t, today) || (t.dueDate && t.dueDate < today)))
+    .filter(t => !isDoneForToday(t, today) && t.dueDate === today)
     .sort((a, b) =>
       Number(b.focus) - Number(a.focus) ||
       Number(b.status === 'doing') - Number(a.status === 'doing') ||

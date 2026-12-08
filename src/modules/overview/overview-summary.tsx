@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom'
 import { CheckCircle2, Flame, RotateCcw, Timer, type LucideIcon } from 'lucide-react'
-import { useTasks, isTodayScope, overdueTasks } from './api'
+import { useTasks, overdueTasks } from './api'
+import { usePlanItems } from './day-plan-api'
+import { statsForDate } from '@/lib/day-plan'
 import { useFocusToday } from '../study/api'
 import { useHabits, useHabitStats } from '../health/api'
 import { useTodayReview } from '../review/api'
@@ -10,26 +12,24 @@ import { cn } from '@/lib/utils'
 /** 今日概览条：待办 / 专注 / 打卡 / 复盘 四格，桌面与移动端共用（点击跳转对应模块） */
 export function OverviewSummary() {
   const { data: tasks } = useTasks()
+  const { data: planItems, isError: planError } = usePlanItems()
   const { data: focus } = useFocusToday()
   const { data: stats } = useHabitStats()
   const { data: habits } = useHabits()
   const { data: review } = useTodayReview()
 
   const today = todayStr()
-  // 今日口径：仅今日到期/今日焦点（历史逾期不混入，单独提示）
-  const todayAll = (tasks ?? []).filter(t => isTodayScope(t, today))
-  const done = todayAll.filter(t => t.status === 'done').length
-  const total = todayAll.length
+  // 今日计划 KPI 与每日汇总共用同一份计划日快照；快照不可用时给出明确降级文案
+  const plan = planItems ? statsForDate(planItems, today) : null
   const overdueN = overdueTasks(tasks ?? [], today).length
   const activeHabits = (habits ?? []).filter(h => h.active).length
   const ready = !!habits && !!stats
-  const pct = total === 0 ? 0 : Math.round((done / total) * 100)
 
   return (
     <div className="grid grid-cols-2 gap-2 md:grid-cols-4 md:gap-3">
-      <SummaryCard to="/tasks" icon={CheckCircle2} title="今日待办" main={`${done} / ${total}`}
-        sub={overdueN > 0 ? `逾期 ${overdueN} 项` : pct > 0 ? `完成率 ${pct}%` : '项任务'}
-        subClass={overdueN > 0 ? 'text-destructive font-medium' : undefined} />
+      <SummaryCard to="/tasks" icon={CheckCircle2} title="今日计划" main={planError ? '—' : plan ? `${plan.done} / ${plan.planned}` : '…'}
+        sub={planError ? '计划统计暂不可用' : overdueN > 0 ? `逾期 ${overdueN} 项` : plan?.rate != null ? `完成率 ${plan.rate}%` : '项计划'}
+        subClass={planError ? 'text-destructive font-medium' : overdueN > 0 ? 'text-destructive font-medium' : undefined} />
       <SummaryCard to="/pomodoro" icon={Timer} title="今日专注" main={`${focus?.minutes ?? 0}`} sub="分钟" />
       <SummaryCard to="/health" icon={Flame} title="今日打卡" main={ready ? `${stats?.todayCount ?? 0} / ${activeHabits}` : '…'} sub={stats ? `连续 ${stats.streak} 天` : ''} />
       <SummaryCard to="/review" icon={RotateCcw} title="今日复盘" main={review ? '✓ 已写' : '○ 待写'} sub={review ? '今日已复盘' : '去写一篇'} />

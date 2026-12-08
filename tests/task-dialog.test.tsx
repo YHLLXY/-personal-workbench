@@ -65,7 +65,7 @@ describe('TaskDialog 备注（v1.25）', () => {
 describe('TaskDialog 状态语义（v1.31）', () => {
   beforeEach(() => { qc.clear(); vi.clearAllMocks() })
   const editing = {
-    id: 't1', title: '背单词', focus: true, focusDate: '2026-08-01', priority: 'high' as const, status: 'todo' as const,
+    id: 't1', title: '背单词', focus: true, priority: 'high' as const, status: 'todo' as const,
     dueDate: '2026-08-02', dueTime: '08:00', tags: [], sort: 1, completedAt: null, createdAt: '2026-07-01T00:00:00.000Z',
     repeat: { freq: 'daily' as const, interval: 1, anchor: 'due' as const },
   }
@@ -97,20 +97,57 @@ describe('TaskDialog 状态语义（v1.31）', () => {
     expect(patch.repeat).toEqual({ freq: 'daily', interval: 1, anchor: 'due' })
   })
 
-  it('编辑一个旧的焦点任务 → focusDate 保持原绑定日（旧版无条件写成今天，任务会「复活」到今日区）', async () => {
+  it('编辑焦点任务只改标题 → 保留 focus，且 patch 不带 focusDate / status', async () => {
     renderEdit()
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(repository.updateTask).toHaveBeenCalled())
     const patch = lastPatch()
     expect(patch.focus).toBe(true)
-    expect(patch.focusDate).toBe('2026-08-01')
+    expect(patch).not.toHaveProperty('focusDate')
+    expect(patch).not.toHaveProperty('status')
+  })
+
+  it('编辑已完成任务 → patch 不带 status / completedAt（完成时间原样保留）', async () => {
+    const done = { ...editing, status: 'done' as const, completedAt: '2026-08-02T02:00:00.000Z' }
+    render(
+      <QueryClientProvider client={qc}>
+        <TaskDialog open onOpenChange={() => {}} editing={done as never} />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText(/这任务已完成/)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('任务内容'), { target: { value: '背单词（改标题）' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(repository.updateTask).toHaveBeenCalled())
+    const patch = lastPatch()
+    expect(patch.title).toBe('背单词（改标题）')
+    expect(patch).not.toHaveProperty('status')
+    expect(patch).not.toHaveProperty('completedAt')
+  })
+
+  it('进行中可清空日期 → 落「待安排」（状态仍是 doing）', async () => {
+    renderEdit()
+    fireEvent.click(screen.getByRole('button', { name: '进行中' }))
+    fireEvent.change(screen.getByLabelText('日期'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(repository.updateTask).toHaveBeenCalled())
+    const patch = lastPatch()
+    expect(patch.status).toBe('doing')
+    expect(patch.dueDate).toBeNull()
+  })
+
+  it('将来任务只能经「从将来取回」重新启用日期', () => {
+    renderEdit()
+    fireEvent.click(screen.getByRole('button', { name: '将来' }))
+    expect(screen.getByLabelText(/日期/)).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '从将来取回并选日期' }))
+    expect(screen.getByLabelText('日期')).toBeEnabled()
   })
 
   it('三态语义写在弹窗里（用户上一轮说「没搞懂」，语义不能只活在代码注释里）', () => {
     renderEdit()
     expect(screen.getByText(/待办：有日期/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '进行中' }))
-    expect(screen.getByText(/进行中：正在推进/)).toBeTruthy()
+    expect(screen.getByText(/进行中：跨日期筛选/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '将来' }))
     expect(screen.getByText(/将来：还没排期/)).toBeTruthy()
   })

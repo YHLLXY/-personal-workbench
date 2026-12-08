@@ -38,7 +38,8 @@ export function TaskForm({ editing, onDone }: { editing?: Task | null; onDone: (
   const { create, update } = useTaskMutations()
   const [title, setTitle] = useState('')
   const [note, setNote] = useState('')
-  const [status, setStatus] = useState<'todo' | 'doing' | 'someday'>('todo') // 状态 pills：待办 / 进行中 / 将来
+  const [status, setStatus] = useState<Task['status']>('todo') // 四态：待办 / 进行中 / 将来 / 已完成（只读）
+  const [statusTouched, setStatusTouched] = useState(false) // 只有用户显式改了状态，patch 才带 status
   const [priority, setPriority] = useState<'high' | 'medium' | 'low'>('medium')
   const [focus, setFocus] = useState(false)
   const [dueDate, setDueDate] = useState(todayStr())
@@ -57,7 +58,9 @@ export function TaskForm({ editing, onDone }: { editing?: Task | null; onDone: (
   useEffect(() => {
     setTitle(editing?.title ?? '')
     setNote(editing?.note ?? '')
-    setStatus(editing?.status === 'someday' ? 'someday' : editing?.status === 'doing' ? 'doing' : 'todo') // done 回落为 todo
+    // 展示真实状态：done 不再回落成 todo（否则一保存就把已完成任务改回待办）
+    setStatus(editing?.status ?? 'todo')
+    setStatusTouched(false)
     setPriority(editing?.priority ?? 'medium')
     setFocus(editing?.focus ?? false)
     setDueDate(editing?.dueDate ?? todayStr())
@@ -84,7 +87,8 @@ export function TaskForm({ editing, onDone }: { editing?: Task | null; onDone: (
 
   const showWeekdayChips = repeatPreset === 'weekly' || (repeatPreset === 'custom' && repeatUnit === 'weekly')
 
-  /** 状态切换的唯一入口：将来 = **无日期的收件箱**，来回切不丢日期也不丢重复规则（v1.31） */
+  /** 状态切换的唯一入口：将来 = **无日期的收件箱**，来回切不丢日期也不丢重复规则（v1.31）。
+   *  只有这里会置 statusTouched；改标题/星标/清单等编辑不碰 status。 */
   function pickStatus(v: 'todo' | 'doing' | 'someday') {
     if (v === 'someday' && status !== 'someday') {
       setSavedDate(dueDate || null)
@@ -94,6 +98,7 @@ export function TaskForm({ editing, onDone }: { editing?: Task | null; onDone: (
       setDueDate(savedDate || todayStr())
     }
     setStatus(v)
+    setStatusTouched(true)
   }
 
   function toggleWeekday(d: number) {
@@ -122,18 +127,17 @@ export function TaskForm({ editing, onDone }: { editing?: Task | null; onDone: (
     const tags = tagsText.split(/[,，]/).map(s => s.trim()).filter(Boolean)
     const payload: TaskInput = {
       title: title.trim(),
-      status,
       priority,
       focus,
-      // 只在焦点「由关变开」时绑定今天；已是焦点则沿用原绑定日。
-      // 旧实现无条件写 todayStr()：编辑任何旧焦点任务（哪怕只改标题）都会把它拉回今天的今日区（v1.31 修）
-      focusDate: focus ? (editing?.focus ? editing.focusDate ?? todayStr() : todayStr()) : null,
       dueDate: status === 'someday' ? null : dueDate || null, // 将来任务 = 不排期
       dueTime: status === 'someday' ? null : dueTime || null,
       tags,
       // v1.31：不再因为切到「将来」而静默清空重复规则（切回来不会恢复 = 数据丢失）
       repeat: buildRepeat(),
     }
+    // 编辑时不夹带 status / completedAt：改标题、星标或清单不能顺手把状态重置。
+    // done 任务的状态只读；新建时默认 todo。
+    if (!editing || statusTouched) payload.status = status
     // v1.25 备注条件挂键：杜绝 patch 里出现 note: undefined（本地 spread 会把已存备注抹成 undefined，
     // 而云端丢 undefined 键=保留，两边漂移）。有内容才挂；编辑时清空才显式 null
     if (note.trim()) payload.note = note.trim()
@@ -166,6 +170,11 @@ export function TaskForm({ editing, onDone }: { editing?: Task | null; onDone: (
           </div>
           <Input id="task-due-date" type="date" value={dueDate} disabled={status === 'someday'} onChange={e => setDueDate(e.target.value)}
             aria-label={status === 'someday' ? '日期（将来任务不排期）' : '日期'} className="h-11" />
+          {status === 'someday' && (
+            <Button type="button" variant="outline" className="h-9 w-full text-xs" onClick={() => pickStatus('todo')}>
+              从将来取回并选日期
+            </Button>
+          )}
         </div>
 
         <button type="button" onClick={() => setAdvanced(o => !o)} aria-expanded={advanced}
@@ -191,22 +200,30 @@ export function TaskForm({ editing, onDone }: { editing?: Task | null; onDone: (
                 </SelectContent>
               </Select>
               <Button variant={focus ? 'default' : 'outline'} type="button" className="flex-1 h-9" onClick={() => setFocus(f => !f)}>
-                <Star className={cn('size-3.5 mr-1.5', focus && 'fill-current')} strokeWidth={1.7} />{focus ? '今日焦点' : '设为焦点'}
+                <Star className={cn('size-3.5 mr-1.5', focus && 'fill-current')} strokeWidth={1.7} />{focus ? '取消焦点' : '设为焦点'}
               </Button>
             </div>
-            {/* 状态 pills：三态语义 v1.31 补完，并且把说明写在看得见的地方（用户原话「我还是没有搞懂」） */}
+            {/* 状态 pills：四态语义；done 只读，避免编辑标题时把已完成任务改回待办 */}
             <div className="space-y-1.5">
-              <div className="flex gap-2">
-                {([['todo', '待办'], ['doing', '进行中'], ['someday', '将来']] as const).map(([v, label]) => (
-                  <button key={v} type="button" onClick={() => pickStatus(v)}
-                    className={cn('flex-1 text-xs px-3 py-2 rounded-full border transition-colors', status === v ? 'border-primary bg-primary/10 text-primary font-medium' : 'border-border text-muted-foreground')}>{label}</button>
-                ))}
-              </div>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
-                {status === 'todo' ? '待办：有日期，到期当天进「今日计划」，过期进「已逾期」。'
-                  : status === 'doing' ? '进行中：正在推进的事，不管日期天天留在「今日计划」顶部，直到你改回待办或完成。'
-                  : '将来：还没排期的事，不设日期、不提醒，收在「以后 · 将来」里，想清楚哪天做再排。'}
-              </p>
+              {status === 'done' ? (
+                <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                  这任务已完成：状态与完成时间保持不变，可修改标题、备注、标签等。
+                </p>
+              ) : (
+                <>
+                  <div className="flex gap-2">
+                    {([['todo', '待办'], ['doing', '进行中'], ['someday', '将来']] as const).map(([v, label]) => (
+                      <button key={v} type="button" onClick={() => pickStatus(v)}
+                        className={cn('flex-1 text-xs px-3 py-2 rounded-full border transition-colors', status === v ? 'border-primary bg-primary/10 text-primary font-medium' : 'border-border text-muted-foreground')}>{label}</button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    {status === 'todo' ? '待办：有日期，到期当天进「今天」，过期进「已逾期」。'
+                      : status === 'doing' ? '进行中：跨日期筛选条件，不改变日期；在任务页顶部「进行中」里能跨天看到。'
+                      : '将来：还没排期的事，不设日期、不提醒，收在「以后 · 将来」里；取回时再选日期。'}
+                  </p>
+                </>
+              )}
             </div>
             <div className="space-y-1.5">
               <Label>重复</Label>

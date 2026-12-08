@@ -166,12 +166,11 @@ async function runScript(repo: WorkbenchRepository) {
   const t1 = await repo.createTask({ title: '写周报', dueDate: TODAY })
   const t2 = await repo.createTask({ title: '背单词', dueDate: TODAY, tags: ['英语'] })
   await repo.updateTask(t1.id, { status: 'done' })
-  await repo.updateTask(t2.id, { focus: true, focusDate: TODAY })
+  await repo.updateTask(t2.id, { focus: true })
   await repo.deleteTask(t1.id)
   const tasks = await repo.listTasks()
   const taskSnap = tasks.filter(t => [t1.id, t2.id].includes(t.id)).map(t => ({
-    title: t.title, status: t.status, dueDate: t.dueDate, focus: t.focus, focusDate: t.focusDate,
-    tags: t.tags, hasCompletedAt: t.completedAt != null,
+    title: t.title, status: t.status, dueDate: t.dueDate, focus: t.focus, tags: t.tags, hasCompletedAt: t.completedAt != null,
   }))
 
   // —— 任务 v1.24：repeat/checklist 往返（含部分更新只动 checklist）——

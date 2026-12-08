@@ -11,11 +11,10 @@ import { isDoneForToday } from './task-rules'
  *   计划 = 当天有行；完成 = done_at 非空；未完成 = 计划 − 完成；已改期 = moved_to 非空且未完成。
  */
 
-/** 某一天「应该有计划项」的任务：当天到期、当天焦点、或标记为进行中（要天天看到）。
- *  与 modules/overview/api.ts 的 isTodayScope 同义，区别是这里按**任意日期**算——
- *  复盘要对账历史日，不能写死今天。 */
+/** 某一天「应该有计划项」的任务：只看 dueDate 是否等于该日。
+ *  焦点与「进行中」是跨日期筛选条件，不参与计划物化；历史行已经落库，不受本次口径调整影响。 */
 export function plansOnDate(t: Task, date: string): boolean {
-  return t.dueDate === date || (t.focus && t.focusDate === date) || t.status === 'doing'
+  return t.dueDate === date
 }
 
 /** 一条任务在某天的计划项 */

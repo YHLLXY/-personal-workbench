@@ -7,7 +7,7 @@ import type { Task } from '../src/lib/db/types'
 const TODAY = '2026-09-06'
 
 function task(overrides: Partial<Task>): Task {
-  return { id: 't', title: '任务', focus: false, priority: 'medium', status: 'todo', dueDate: TODAY, dueTime: null, focusDate: null, tags: [], sort: 1, completedAt: null, createdAt: '2026-09-01T00:00:00.000Z', ...overrides }
+  return { id: 't', title: '任务', focus: false, priority: 'medium', status: 'todo', dueDate: TODAY, dueTime: null, tags: [], sort: 1, completedAt: null, createdAt: '2026-09-01T00:00:00.000Z', ...overrides }
 }
 
 describe('isDoneForToday / todayDone / todayTasks（v1.24 repeat 口径）', () => {
@@ -48,7 +48,7 @@ describe('todayTasks 排序（v1.24 E：焦点 → doing → sort 降序）', ()
     const low = task({ id: 'low', sort: 1e13 + 1 })
     const high = task({ id: 'high', priority: 'high', sort: 3e13 + 5 })
     const doing = task({ id: 'doing', status: 'doing', sort: 2e13 + 3 })
-    const focusLow = task({ id: 'focus', focus: true, focusDate: TODAY, sort: 1e13 + 2 })
+    const focusLow = task({ id: 'focus', focus: true, sort: 1e13 + 2 })
     expect(todayTasks([low, high, doing, focusLow], TODAY).map(t => t.id)).toEqual(['focus', 'doing', 'high', 'low'])
   })
   it('sort 相同分组内按 sort 降序（手动拖拽序生效）', () => {

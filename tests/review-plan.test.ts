@@ -47,7 +47,7 @@ describe('parsePlan（明日计划文本 → 待办条目）', () => {
 describe('existingTitles（明日待办去重：只认同一天已存在的任务）', () => {
   const t = (title: string, dueDate: string | null): Task => ({
     id: title + dueDate, title, focus: false, priority: 'medium', status: 'todo', dueDate, dueTime: null,
-    focusDate: null, tags: [], sort: 0, completedAt: null, createdAt: '2026-09-01T00:00:00.000Z',
+    tags: [], sort: 0, completedAt: null, createdAt: '2026-09-01T00:00:00.000Z',
   })
   it('同标题同日期才命中；别的日期不算', () => {
     const set = existingTitles([t('背单词', '2026-09-07'), t('跑步', '2026-09-07'), t('背单词', '2026-09-08')], '2026-09-07')

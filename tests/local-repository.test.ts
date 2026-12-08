@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { LocalRepository } from '../src/lib/db/local-repository'
-import { localDateOfISO } from '../src/lib/db/types'
 
 describe('LocalRepository', () => {
   let repo: LocalRepository
@@ -13,13 +12,6 @@ describe('LocalRepository', () => {
     expect((await repo.listTasks())[0].title).toBe('完成作业')
   })
 
-  it('createTask 支持 focusDate 传入与缺省回落 null', async () => {
-    const withDate = await repo.createTask({ title: '焦点任务', focus: true, focusDate: '2026-08-04' })
-    expect(withDate.focusDate).toBe('2026-08-04')
-    const without = await repo.createTask({ title: '普通任务' })
-    expect(without.focusDate).toBeNull()
-  })
-
   it('任务备注（v1.25）：创建带 note 读回；不带 note 键的 patch 不抹已存备注', async () => {
     const t = await repo.createTask({ title: '带备注任务', note: '先查资料再动手' })
     expect(t.note).toBe('先查资料再动手')
@@ -29,27 +21,21 @@ describe('LocalRepository', () => {
     expect((await repo.listTasks()).find(x => x.id === t.id)?.note).toBeNull()
   })
 
-  it('旧数据 focus=true 无 focusDate 读取时按创建日补齐（惰性迁移）', async () => {
-    localStorage.setItem('wb:tasks', JSON.stringify([{ id: 'old1', title: '旧焦点', focus: true, priority: 'medium', status: 'todo', dueDate: null, dueTime: null, tags: [], sort: 1, completedAt: null, createdAt: '2026-08-03T16:00:00.000Z' }]))
-    const tasks = await repo.listTasks()
-    expect(tasks[0].focusDate).toBe(localDateOfISO('2026-08-03T16:00:00.000Z'))
-  })
-
   it('旧数据 sort 惰性烘焙落库（迁移 011 同款公式），二次读取幂等', async () => {
     localStorage.setItem('wb:tasks', JSON.stringify([{ id: 'old1', title: '旧焦点', focus: true, priority: 'medium', status: 'todo', dueDate: null, dueTime: null, tags: [], sort: 1, completedAt: null, createdAt: '2026-08-03T16:00:00.000Z' }]))
     await repo.listTasks()
     const first = localStorage.getItem('wb:tasks')
-    expect(JSON.parse(first ?? '[]')).toEqual([expect.objectContaining({
-      id: 'old1', sort: 2e13 + 1, focusDate: localDateOfISO('2026-08-03T16:00:00.000Z'),
-    })])
+    expect(JSON.parse(first ?? '[]')).toEqual([expect.objectContaining({ id: 'old1', sort: 2e13 + 1 })])
     await repo.listTasks()
     expect(localStorage.getItem('wb:tasks')).toBe(first) // 归一化完成后读取不再写
   })
 
-  it('focusDate 惰性迁移不落库（sort 已烘焙时读取不改原值）', async () => {
-    const raw = JSON.stringify([{ id: 'old1', title: '旧焦点', focus: true, priority: 'medium', status: 'todo', dueDate: null, dueTime: null, tags: [], sort: 2e13 + 1, completedAt: null, createdAt: '2026-08-03T16:00:00.000Z' }])
+  it('旧数据里的 focusDate 不再被读取或补写（焦点改为全局星标）', async () => {
+    const raw = JSON.stringify([{ id: 'old1', title: '旧焦点', focus: true, focusDate: '2026-08-01', priority: 'medium', status: 'todo', dueDate: null, dueTime: null, tags: [], sort: 2e13 + 1, completedAt: null, createdAt: '2026-08-03T16:00:00.000Z' }])
     localStorage.setItem('wb:tasks', raw)
-    await repo.listTasks()
+    const [task] = await repo.listTasks()
+    expect(task.focus).toBe(true)
+    // 旧字段留在原始 JSON 里不主动清洗；关键是它不再参与筛选，也不再被补写
     expect(localStorage.getItem('wb:tasks')).toBe(raw)
   })
 
@@ -341,7 +327,7 @@ describe('exportAll / importAll', () => {
 
   it('importAll 覆盖式替换旧数据', async () => {
     await repo.createTask({ title: '旧任务' })
-    await repo.importAll({ tasks: [{ id: 'n1', title: '新任务', focus: false, focusDate: null, priority: 'low', status: 'todo', dueDate: null, dueTime: null, tags: [], sort: 1, completedAt: null, createdAt: '2026-08-01T00:00:00.000Z' }], planItems: [], habits: [], habitLogs: [], focusSessions: [], exams: [], studyGoals: [], notes: [], papers: [], folders: [], healthLogs: [], reviews: [], growthActions: [] })
+    await repo.importAll({ tasks: [{ id: 'n1', title: '新任务', focus: false, priority: 'low', status: 'todo', dueDate: null, dueTime: null, tags: [], sort: 1, completedAt: null, createdAt: '2026-08-01T00:00:00.000Z' }], planItems: [], habits: [], habitLogs: [], focusSessions: [], exams: [], studyGoals: [], notes: [], papers: [], folders: [], healthLogs: [], reviews: [], growthActions: [] })
     const tasks = await repo.listTasks()
     expect(tasks).toHaveLength(1)
     expect(tasks[0].title).toBe('新任务')

@@ -2,21 +2,26 @@ import { describe, it, expect } from 'vitest'
 import { todayTasks, todayDone, overdueTasks, recentOverdue, oldOverdue, isTodayScope, filterTasks } from '../src/modules/overview/api'
 import { todayStr, type Task } from '../src/lib/db/types'
 
-function t(partial: Partial<Task>): Task { return { id: 'x', title: 't', focus: false, priority: 'medium', status: 'todo', dueDate: null, dueTime: null, focusDate: null, tags: [], sort: 0, completedAt: null, createdAt: '', ...partial } }
+function t(partial: Partial<Task>): Task { return { id: 'x', title: 't', focus: false, priority: 'medium', status: 'todo', dueDate: null, dueTime: null, tags: [], sort: 0, completedAt: null, createdAt: '', ...partial } }
 
 describe('todayTasks', () => {
-  it('只显示今日到期、今日焦点或已逾期任务', () => {
-    const tasks = [t({ id: 'a', dueDate: '2026-08-04' }), t({ id: 'b', dueDate: '2026-08-10' }), t({ id: 'c', focus: true, focusDate: '2026-08-04' }), t({ id: 'd', status: 'done', dueDate: '2026-08-04' }), t({ id: 'e', dueDate: '2026-08-03' })]
-    const list = todayTasks(tasks, '2026-08-04')
-    expect(list.map(x => x.id).sort()).toEqual(['a', 'c', 'e'])
+  it('只收今天到期、未完成的任务；逾期、未来、焦点、进行中都不混入', () => {
+    const tasks = [
+      t({ id: 'a', dueDate: '2026-08-04' }),
+      t({ id: 'b', dueDate: '2026-08-10' }),
+      t({ id: 'c', focus: true }),                 // 焦点不再绑定日期
+      t({ id: 'd', status: 'done', dueDate: '2026-08-04' }),
+      t({ id: 'e', dueDate: '2026-08-03' }),        // 逾期单独展示
+      t({ id: 'g', status: 'doing', dueDate: '2026-08-20' }),
+    ]
+    expect(todayTasks(tasks, '2026-08-04').map(x => x.id)).toEqual(['a'])
   })
-  it('焦点任务仅在其绑定日期显示（bug 回归：昨天的焦点明天不再出现）', () => {
-    const tasks = [t({ id: 'a', focus: true, focusDate: '2026-08-03' }), t({ id: 'b', focus: true, focusDate: '2026-08-04' }), t({ id: 'c', focus: true, focusDate: null })]
-    const list = todayTasks(tasks, '2026-08-04')
-    expect(list.map(x => x.id)).toEqual(['b'])
+  it('焦点只影响排序，不再把其他日期的任务拉进今天', () => {
+    const tasks = [t({ id: 'a', dueDate: '2026-08-04' }), t({ id: 'b', focus: true, dueDate: '2026-08-04' }), t({ id: 'c', focus: true, dueDate: '2026-08-05' })]
+    expect(todayTasks(tasks, '2026-08-04').map(x => x.id)).toEqual(['b', 'a'])
   })
   it('焦点任务排在前面', () => {
-    const tasks = [t({ id: 'a', dueDate: '2026-08-04' }), t({ id: 'b', focus: true, focusDate: '2026-08-04', dueDate: '2026-08-04' })]
+    const tasks = [t({ id: 'a', dueDate: '2026-08-04' }), t({ id: 'b', focus: true, dueDate: '2026-08-04' })]
     expect(todayTasks(tasks, '2026-08-04')[0].id).toBe('b')
   })
   it('排序按 sort 降序（v1.24：优先级已烘焙进 sort，圆点仅视觉信息）', () => {
@@ -117,24 +122,23 @@ describe('oldOverdue', () => {
   })
 })
 
-describe('isTodayScope（今日口径，历史逾期不计入）', () => {
-  it('今日到期 / 今日焦点 / 进行中算今日；昨日到期、昨日焦点、未来任务都不算', () => {
+describe('isTodayScope（今日口径只看 dueDate）', () => {
+  it('只认今天到期；焦点、进行中、逾期、未来、无日期都不算', () => {
     const tasks = [
       t({ id: 'a', dueDate: '2026-08-04' }),
-      t({ id: 'b', focus: true, focusDate: '2026-08-04', dueDate: '2026-08-10' }),
+      t({ id: 'b', focus: true, dueDate: '2026-08-10' }),
       t({ id: 'c', dueDate: '2026-08-03' }),   // 逾期
-      t({ id: 'd', focus: true, focusDate: '2026-08-03' }), // 昨日焦点
+      t({ id: 'd', focus: true }),             // 无日期焦点
       t({ id: 'e', dueDate: '2026-08-05' }),   // 未来
       t({ id: 'f' }),                          // 无日期
-      t({ id: 'g', status: 'doing', dueDate: '2026-08-20' }), // 进行中：不论日期都要天天看到（v1.31）
+      t({ id: 'g', status: 'doing', dueDate: '2026-08-20' }),
     ]
-    const inScope = tasks.filter(x => isTodayScope(x, '2026-08-04')).map(x => x.id)
-    expect(inScope.sort()).toEqual(['a', 'b', 'g'])
+    expect(tasks.filter(x => isTodayScope(x, '2026-08-04')).map(x => x.id)).toEqual(['a'])
   })
-  it('进行中且日期已过 → 仍属今日口径（今日区与逾期区不会同帧双显，today-tasks 里有去重）', () => {
+  it('进行中且日期已过 → 不进今日口径，只算逾期', () => {
     const doing = t({ id: 'h', status: 'doing', dueDate: '2026-08-01' })
-    expect(isTodayScope(doing, '2026-08-04')).toBe(true)
-    expect(todayTasks([doing], '2026-08-04').map(x => x.id)).toEqual(['h'])
+    expect(isTodayScope(doing, '2026-08-04')).toBe(false)
+    expect(todayTasks([doing], '2026-08-04')).toEqual([])
     expect(recentOverdue([doing], '2026-08-04').map(x => x.id)).toEqual(['h'])
   })
   it('done 的今日任务也在口径内（供 done/total 统计使用）', () => {

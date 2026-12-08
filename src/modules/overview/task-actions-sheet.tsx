@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
-import { Check, ChevronDown, Plus, RotateCcw, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, Plus, RotateCcw, Star, Trash2, X } from 'lucide-react'
 import { addDays, nextMonday, repeatLabel } from '@/lib/repeat'
 import { genId, todayStr, type ChecklistItem, type Task } from '@/lib/db/types'
 import { dueDateChip } from './task-card'
@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils'
  * 为什么是底部面板而不是下拉菜单：下拉菜单在手机上有两个已知问题——触控目标 28px（低于 44px 标准），
  * 且自选日期的原生 date 输入被挤在菜单里只有 28px 高。底部面板天然贴住安全区，主操作区高度 44px。
  */
-export function TaskActionsSheet({ task, done, open, onOpenChange, onComplete, onReopen, onReschedule, onDefer, onShelve, onEdit, onDelete, onChecklist, onToggleDoing }: {
+export function TaskActionsSheet({ task, done, open, onOpenChange, onComplete, onReopen, onReschedule, onDefer, onShelve, onEdit, onDelete, onChecklist, onToggleDoing, onToggleFocus }: {
   task: Task | null
   /** 这一天是否已完成（repeat 任务完成当天 status 仍是 todo，不能只看 status） */
   done: boolean
@@ -29,15 +29,22 @@ export function TaskActionsSheet({ task, done, open, onOpenChange, onComplete, o
   onShelve: () => void
   onEdit: () => void
   onDelete: () => void
-  onChecklist?: (items: ChecklistItem[]) => void
+  /** 清单写入必须是 async：成功后才清草稿，失败保留草稿可重试 */
+  onChecklist?: (items: ChecklistItem[]) => Promise<void>
   /** 「进行中」开关（v1.31 胶囊的出口，卡片瘦身后挪到这里） */
   onToggleDoing?: () => void
+  /** 焦点是全局星标，不再绑定日期 */
+  onToggleFocus?: () => void
 }) {
   const today = todayStr()
   const [customDate, setCustomDate] = useState('')
   const [checklistOpen, setChecklistOpen] = useState(false)
   const [newItem, setNewItem] = useState('')
-  useEffect(() => { if (open) { setCustomDate(''); setChecklistOpen(false); setNewItem('') } }, [open])
+  const [savingChecklist, setSavingChecklist] = useState(false)
+  const [checklistError, setChecklistError] = useState<string | null>(null)
+  const newItemRef = useRef<HTMLInputElement>(null)
+  const savingRef = useRef(false) // 同步守卫：同一帧内的双击在 setState 生效前也能挡住
+  useEffect(() => { if (open) { setCustomDate(''); setChecklistOpen(false); setNewItem(''); setSavingChecklist(false); setChecklistError(null) } }, [open])
 
   const checklist = task?.checklist ?? []
   const chip = task ? dueDateChip(task.dueDate, today) : null
@@ -50,11 +57,29 @@ export function TaskActionsSheet({ task, done, open, onOpenChange, onComplete, o
     done ? '已完成' : null,
   ].filter(Boolean).join(' · ')
 
-  function addChecklistItem() {
+  /** 保存清单：写入期间禁用后续修改；失败保留草稿，成功后清输入并保持焦点 */
+  async function persistChecklist(next: ChecklistItem[]): Promise<boolean> {
+    if (!onChecklist || savingRef.current) return false
+    savingRef.current = true
+    setSavingChecklist(true)
+    setChecklistError(null)
+    try {
+      await onChecklist(next)
+      return true
+    } catch {
+      setChecklistError('清单保存失败，请重试')
+      return false
+    } finally {
+      savingRef.current = false
+      setSavingChecklist(false)
+    }
+  }
+
+  async function addChecklistItem() {
     const text = newItem.trim()
-    if (!text || !onChecklist || !task) return
-    onChecklist([...checklist, { id: genId(), text, done: false }])
-    setNewItem('')
+    if (!text || !task || savingRef.current) return
+    const ok = await persistChecklist([...checklist, { id: genId(), text, done: false }])
+    if (ok) { setNewItem(''); newItemRef.current?.focus() }
   }
 
   /** 每个动作做完就收起面板：用户在上面已经看到结果了，留着面板只会挡住下面那条 */
@@ -115,18 +140,30 @@ export function TaskActionsSheet({ task, done, open, onOpenChange, onComplete, o
             </section>
           )}
 
-          {!done && onToggleDoing && (
-            <button type="button" onClick={() => run(onToggleDoing)}
-              className="flex w-full items-center justify-center h-11 rounded-lg border border-border text-xs text-muted-foreground hover:text-foreground transition-colors">
-              {task?.status === 'doing' ? '取消「进行中」' : '标记为「进行中」（每天都看到）'}
-            </button>
+          {!done && (onToggleDoing || onToggleFocus) && (
+            <section className="grid grid-cols-2 gap-1.5">
+              {onToggleDoing && (
+                <button type="button" onClick={() => run(onToggleDoing)}
+                  className="flex items-center justify-center h-11 rounded-lg border border-border text-xs text-muted-foreground hover:text-foreground transition-colors">
+                  {task?.status === 'doing' ? '暂停推进' : '开始推进'}
+                </button>
+              )}
+              {onToggleFocus && (
+                <button type="button" onClick={() => run(onToggleFocus)}
+                  className={cn('flex items-center justify-center gap-1 h-11 rounded-lg border text-xs transition-colors',
+                    task?.focus ? 'border-amber-400/70 bg-amber-400/10 text-amber-700 dark:text-amber-300' : 'border-border text-muted-foreground hover:text-foreground')}>
+                  <Star className={cn('size-3.5', task?.focus && 'fill-current')} strokeWidth={1.7} />
+                  {task?.focus ? '取消焦点' : '设为焦点'}
+                </button>
+              )}
+            </section>
           )}
 
-          {/* 延期 / 搁置：两条"先不排期"的出路，语义不同（委托书决策 2） */}
+          {/* 以后再办 / 收进将来：两条"先不排期"的出路，语义不同（委托书决策 2） */}
           {!done && (
             <section className="grid grid-cols-2 gap-1.5">
-              <Button variant="outline" className="h-11 text-xs" onClick={() => run(onDefer)}>延期（待安排）</Button>
-              <Button variant="outline" className="h-11 text-xs" onClick={() => run(onShelve)}>搁置（将来）</Button>
+              <Button variant="outline" className="h-11 text-xs" onClick={() => run(onDefer)}>以后再办</Button>
+              <Button variant="outline" className="h-11 text-xs" onClick={() => run(onShelve)}>收进将来</Button>
             </section>
           )}
 
@@ -142,26 +179,30 @@ export function TaskActionsSheet({ task, done, open, onOpenChange, onComplete, o
                 <div className="space-y-1.5 pb-1">
                   {checklist.map(item => (
                     <div key={item.id} className="flex items-center gap-2">
-                      <button onClick={() => onChecklist(checklist.map(c => c.id === item.id ? { ...c, done: !c.done } : c))}
+                      <button type="button" disabled={savingChecklist}
+                        onClick={() => void persistChecklist(checklist.map(c => c.id === item.id ? { ...c, done: !c.done } : c))}
                         aria-label={item.done ? '取消勾选' : '勾选'}
-                        className={cn('size-5 rounded border-[1.5px] shrink-0 flex items-center justify-center transition-all active:scale-90',
+                        className={cn('size-5 rounded border-[1.5px] shrink-0 flex items-center justify-center transition-all active:scale-90 disabled:opacity-50',
                           item.done ? 'bg-primary border-primary text-primary-foreground' : 'border-muted-foreground/40 hover:border-primary')}>
                         {item.done && <Check className="size-3" strokeWidth={3} />}
                       </button>
                       <span className={cn('flex-1 min-w-0 text-xs break-words', item.done && 'line-through text-muted-foreground')}>{item.text}</span>
-                      <button onClick={() => onChecklist(checklist.filter(c => c.id !== item.id))} aria-label="删除条目"
-                        className="shrink-0 p-1.5 text-muted-foreground/50 hover:text-destructive transition-colors">
+                      <button type="button" disabled={savingChecklist} onClick={() => void persistChecklist(checklist.filter(c => c.id !== item.id))} aria-label="删除条目"
+                        className="shrink-0 p-1.5 text-muted-foreground/50 hover:text-destructive transition-colors disabled:opacity-50">
                         <X className="size-3.5" />
                       </button>
                     </div>
                   ))}
                   <div className="flex items-center gap-2">
                     <Plus className="size-3.5 text-muted-foreground shrink-0" />
-                    <input value={newItem} onChange={e => setNewItem(e.target.value)} placeholder="加一条子步骤…"
-                      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addChecklistItem() } }}
+                    <input ref={newItemRef} value={newItem} onChange={e => setNewItem(e.target.value)} placeholder="加一条子步骤…"
+                      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void addChecklistItem() } }}
                       className="h-10 flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground/50" />
-                    <Button variant="outline" className="h-10 shrink-0 text-xs" disabled={!newItem.trim()} onClick={addChecklistItem}>添加</Button>
+                    <Button variant="outline" className="h-10 shrink-0 text-xs" disabled={!newItem.trim() || savingChecklist} onClick={() => void addChecklistItem()}>
+                      {savingChecklist ? '保存中…' : '添加'}
+                    </Button>
                   </div>
+                  {checklistError && <p role="alert" className="text-[11px] text-destructive">{checklistError}</p>}
                 </div>
               )}
             </section>

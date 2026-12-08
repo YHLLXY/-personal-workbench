@@ -54,7 +54,7 @@ export const modules: ModuleDef[] = [
         homeCard: { id: 'home-trend', desktopOrder: 3, span: 4, component: WeeklyTrendCard },
       },
       {
-        id: 'tasks', name: '今日待办', icon: CheckCircle2, path: '/tasks',
+        id: 'tasks', name: '任务', icon: CheckCircle2, path: '/tasks',
         component: lazyRetry(() => import('./modules/overview/today-tasks')),
         homeCard: { id: 'home-tasks', desktopOrder: 2, span: 4, component: TodayTasksCard },
       },

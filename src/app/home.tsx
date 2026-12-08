@@ -5,6 +5,9 @@ import { homeCards } from '@/registry'
 import { SPAN_CLASS } from '@/lib/bento'
 import OverviewHome from '@/modules/overview/overview-home'
 import { OverviewSummary } from '@/modules/overview/overview-summary'
+import { useTasks } from '@/modules/overview/api'
+import { usePlanItems, usePlanMaterialize } from '@/modules/overview/day-plan-api'
+import { todayStr } from '@/lib/db/types'
 import { WeatherCard } from '@/modules/overview/weather-card'
 import ReminderBanner from '@/modules/reminders/reminder-banner'
 import DailySummary from './daily-summary'
@@ -18,7 +21,6 @@ import DailySummary from './daily-summary'
  *  以上三张一律不整卡跳转，靠卡片内的显式入口（v1.26 修复：home-projects / home-growth 曾在此表中，
  *  控制台实测报 "In HTML, <a> cannot be a descendant of <a>"）。 */
 const CARD_LINK: Record<string, string> = {
-  'home-tasks': '/tasks',
   'home-trend': '/tasks',
   'home-exams': '/study',
   'home-focus': '/pomodoro',
@@ -42,6 +44,10 @@ function CardLinkShell({ to, children }: { to: string; children: ReactNode }) {
 
 export default function Home() {
   const cards = homeCards().sort((a, b) => a.desktopOrder - b.desktopOrder)
+  // 首页与任务页共用同一今日物化入口：只打开首页也不会把「未物化」误当零计划
+  const { data: tasks } = useTasks()
+  const { data: planItems } = usePlanItems()
+  usePlanMaterialize(tasks, planItems, todayStr())
   return (
     <div className="mx-auto max-w-7xl">
       {/* 今日概览弹窗：打开应用弹一次（待办进度 + 考试倒计时 + 更新日志） */}

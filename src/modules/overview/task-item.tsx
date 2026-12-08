@@ -17,10 +17,12 @@ const PRIORITY_CN: Record<Task['priority'], string> = { high: '高', medium: '�
  * 现在卡上只留 3 个可点区：**勾选框 / 标题 / ⋯**。其余全部收进操作面板（task-actions-sheet）。
  * 徽章行是纯展示（信息还在，只是不再抢点击）；清单计数、重复规则、备注都照旧显示。
  */
-export function TaskItem({ task, done: doneOverride, onToggle, onOpen, drag }: {
+export function TaskItem({ task, done: doneOverride, onToggle, onOpen, drag, badge }: {
   task: Task
   /** done 覆盖：repeat 任务完成当天 status 仍是 todo（同一行滚动），由调用方用 isDoneForToday 收容 */
   done?: boolean
+  /** 额外状态徽章（今天完成区用它标「本日计划 / 逾期补完 / 提前完成」） */
+  badge?: string
   onToggle: () => void
   /** 打开操作面板（改期 / 延期 / 搁置 / 拆分 / 编辑 / 删除都在这一个入口后面） */
   onOpen: () => void
@@ -64,7 +66,7 @@ export function TaskItem({ task, done: doneOverride, onToggle, onOpen, drag }: {
         <div className="flex-1 min-w-0">
           <div className="flex items-start gap-2">
             {/* 焦点：金黄色实心星（纯展示，切换在操作面板里） */}
-            {task.focus && !done && <Star className="size-3.5 shrink-0 mt-[3px] text-amber-500 fill-amber-400" strokeWidth={1.7} aria-label="今日焦点" />}
+            {task.focus && !done && <Star className="size-3.5 shrink-0 mt-[3px] text-amber-500 fill-amber-400" strokeWidth={1.7} aria-label="焦点" />}
             <span className={cn('size-2 rounded-full shrink-0 mt-[6px]', PRIORITY_DOT[task.priority])} title={'优先级 ' + PRIORITY_CN[task.priority]} />
             {/* 颜色不是唯一载体（WCAG 1.4.1）：读屏用户靠这行文字拿到优先级 */}
             <span className="sr-only">优先级 {PRIORITY_CN[task.priority]}。</span>
@@ -76,13 +78,15 @@ export function TaskItem({ task, done: doneOverride, onToggle, onOpen, drag }: {
           {note && (
             <p title={note} className="mt-1 pl-4 text-xs leading-relaxed text-muted-foreground line-clamp-2 whitespace-pre-wrap break-words">{note}</p>
           )}
-          {(chip || task.dueTime || task.repeat || task.focus || task.status === 'doing' || checklist.length > 0 || task.tags.length > 0 || (done && task.completedAt)) && (
+          {(chip || task.dueTime || task.repeat || task.focus || task.status === 'doing' || task.status === 'someday' || checklist.length > 0 || task.tags.length > 0 || badge || (done && task.completedAt)) && (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 pl-4 text-[10px] text-muted-foreground">
               {chip && <span className={cn('flex items-center gap-0.5', chip.overdue && 'text-destructive font-medium')}><CalendarClock className="size-3" />{chip.label}</span>}
               {task.dueTime && <span className="flex items-center gap-0.5"><Clock className="size-3" />{task.dueTime}</span>}
               {task.repeat && <span className="flex items-center gap-0.5"><Repeat className="size-3" />{repeatLabel(task.repeat, task.dueDate)}</span>}
-              {task.focus && !done && <span className="bg-amber-400/20 text-amber-700 dark:text-amber-300 rounded-full px-2 py-0.5">今日焦点</span>}
+              {task.focus && !done && <span className="bg-amber-400/20 text-amber-700 dark:text-amber-300 rounded-full px-2 py-0.5">焦点</span>}
               {task.status === 'doing' && !done && <span className="bg-primary/12 text-primary rounded-full px-2 py-0.5">进行中</span>}
+              {task.status === 'someday' && <span className="bg-muted text-muted-foreground rounded-full px-2 py-0.5">将来</span>}
+              {badge && <span className="bg-muted text-muted-foreground rounded-full px-2 py-0.5">{badge}</span>}
               {checklist.length > 0 && (
                 <span className={cn('rounded-full px-1.5 py-px', checklistDone === checklist.length ? 'bg-primary/12 text-primary' : 'bg-muted')}>
                   清单 {checklistDone}/{checklist.length}

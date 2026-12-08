@@ -25,7 +25,7 @@ async function goto(page: Page, path: string) {
 test('首页加载：侧边栏导航渲染（KPI 卡在移动端容器，桌面视口不显示）', async ({ page }) => {
   await goto(page, '/')
   await expect(page.getByRole('link', { name: '工作台总览' })).toBeVisible()
-  await expect(page.getByRole('link', { name: '今日待办' })).toBeVisible()
+  await expect(page.getByRole('link', { name: '任务' })).toBeVisible()
 })
 
 test('待办闭环：新建 → 显示 → 勾选完成 → toast 撤销 → 再完成 → 方块撤销', async ({ page }) => {
@@ -38,14 +38,14 @@ test('待办闭环：新建 → 显示 → 勾选完成 → toast 撤销 → 再
   // 勾选完成 → 移入「已完成」分区（划线保留，不消失），剩余归零，toast 给出撤销入口
   await page.getByLabel('完成', { exact: true }).first().click()
   await expect(page.getByText(/今天 1 · 完成 1 · 剩余 0/)).toBeVisible()
-  await expect(page.getByText('已完成 1 项 · 点勾撤销')).toBeVisible()
+  await expect(page.getByText('今天完成 1 项 · 点勾撤销')).toBeVisible()
   await expect(page.getByText('「E2E 冒烟任务」已划线保留')).toBeVisible()
   // 撤销路径一：toast「撤销」按钮（Todoist 式），任务回到今日计划
   await page.getByRole('button', { name: '撤销', exact: true }).click()
   await expect(page.getByText(/今天 1 · 完成 0 · 剩余 1/)).toBeVisible()
   // 再完成，撤销路径二：已完成区方块悬停为撤销图标（aria-label 撤销完成）
   await page.getByLabel('完成', { exact: true }).first().click()
-  await expect(page.getByText('已完成 1 项 · 点勾撤销')).toBeVisible()
+  await expect(page.getByText('今天完成 1 项 · 点勾撤销')).toBeVisible()
   await page.getByLabel('撤销完成').click()
   await expect(page.getByText(/今天 1 · 完成 0 · 剩余 1/)).toBeVisible()
 })
@@ -67,7 +67,7 @@ test('重复任务：新建每天 → 完成滚动进已完成区（含徽章）
   // 完成 → 同一行滚动（status 保持 todo，completedAt 记今天 + dueDate 推进）：进已完成区，toast 带下次日期
   await page.getByLabel('完成', { exact: true }).first().click()
   await expect(page.getByText(/今天 1 · 完成 1 · 剩余 0/)).toBeVisible()
-  await expect(page.getByText('已完成 1 项 · 点勾撤销')).toBeVisible()
+  await expect(page.getByText('今天完成 1 项 · 点勾撤销')).toBeVisible()
   await expect(page.getByText(/「E2E 每日任务」下次：\d{4}-\d{2}-\d{2}/)).toBeVisible()
   // toast 撤销（闭包原 dueDate 精确恢复）：回今日计划，徽章仍在
   await page.getByRole('button', { name: '撤销', exact: true }).click()
@@ -239,7 +239,7 @@ test('复盘：明日计划两段式（预览 → 结果卡片 → 已存在跳�
   await page.getByRole('button', { name: '确认生成 2 条' }).click()
   await expect(card).toContainText('跳过 2 条（已存在）')
   await card.getByRole('link', { name: /去待办查看/ }).click()
-  await expect(page.getByRole('heading', { level: 1, name: '今日计划' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: '任务' })).toBeVisible()
 })
 
 test('今日热点：日报不可用时默认落热榜，日报 Tab 说清原因（v1.27.1）', async ({ page }) => {
@@ -266,7 +266,7 @@ test('我的页：五段式渲染 → 版本号动态展示 → 更新日志弹�
 test('返回键先关浮层：命令面板不把背后的页面翻走（v1.33.1）', async ({ page }) => {
   await goto(page, '/')
   // 制造一条应用内历史记录（react-router pushState，不整页重载）
-  await page.getByRole('link', { name: '今日待办' }).click()
+  await page.getByRole('link', { name: '任务' }).click()
   await expect(page).toHaveURL(/\/tasks$/)
   await page.keyboard.press('Control+K')
   const input = page.getByPlaceholder('输入命令或搜索…')

@@ -40,7 +40,7 @@ describe('renderMarkdown', () => {
 describe('buildWeeklySummary（本周聚合）', () => {
   const T = '2026-08-28' // 周五；窗口 08-22..08-28
   function task(done: boolean, date: string) {
-    return { id: 'x', title: 't', focus: false, priority: 'medium', status: done ? 'done' : 'todo', dueDate: date, dueTime: null, focusDate: null, tags: [], sort: 0, completedAt: done ? `${date}T10:00:00.000Z` : null, createdAt: '2026-08-01T00:00:00.000Z' } as never
+    return { id: 'x', title: 't', focus: false, priority: 'medium', status: done ? 'done' : 'todo', dueDate: date, dueTime: null, tags: [], sort: 0, completedAt: done ? `${date}T10:00:00.000Z` : null, createdAt: '2026-08-01T00:00:00.000Z' } as never
   }
   it('聚合 7 天窗口内的完成/专注/打卡/复盘，窗口外不计', () => {
     const r = buildWeeklySummary(T, {

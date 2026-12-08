@@ -8,7 +8,7 @@ const r = (over: Partial<ReminderLike>): ReminderLike => ({
 
 const task = (over: Partial<Task> = {}): Task => ({
   id: 't1', title: '交报告', focus: false, priority: 'medium', status: 'todo', dueDate: '2026-08-08', dueTime: '09:30',
-  focusDate: null, tags: [], sort: 0, completedAt: null, createdAt: '2026-08-01T00:00:00.000Z', ...over,
+  tags: [], sort: 0, completedAt: null, createdAt: '2026-08-01T00:00:00.000Z', ...over,
 })
 const exam = (over: Partial<Exam> = {}): Exam => ({
   id: 'e1', title: '四级', examDate: '2026-08-10', examTime: '09:00', subject: null, note: null, createdAt: '2026-08-01T00:00:00.000Z', ...over,

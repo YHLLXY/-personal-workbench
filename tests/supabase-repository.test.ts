@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { localDateOfISO, type BackupTables } from '../src/lib/db/types'
+import { type BackupTables } from '../src/lib/db/types'
 
 // vi.mock 工厂在模块导入期即执行（早于测试文件主体），故共享状态必须用 vi.hoisted 定义
 const { insertCalls, upsertCalls, deleteCalls, updateCalls, mockTable, setRows } = vi.hoisted(() => {
@@ -188,7 +188,7 @@ describe('SupabaseRepository', () => {
 
     it('importAll 每表先 delete().neq(id) 清空再 upsert，载荷 snake_case', async () => {
       await repo.importAll({
-        tasks: [{ id: 't1', title: '任务', focus: false, focusDate: null, priority: 'low', status: 'todo', dueDate: null, dueTime: null, tags: [], sort: 1, completedAt: null, createdAt: '2026-08-01T00:00:00.000Z' }],
+        tasks: [{ id: 't1', title: '任务', focus: false, priority: 'low', status: 'todo', dueDate: null, dueTime: null, tags: [], sort: 1, completedAt: null, createdAt: '2026-08-01T00:00:00.000Z' }],
         planItems: [], habits: [], habitLogs: [], focusSessions: [], exams: [], studyGoals: [], notes: [], papers: [], folders: [], healthLogs: [], reviews: [], growthActions: [],
       })
       // 每张表都先清空（v1.35 起 13 张表，含 wb_plan_items）
@@ -196,7 +196,7 @@ describe('SupabaseRepository', () => {
       expect(deleteCalls[0]).toEqual({ table: 'wb_tasks', column: 'id', value: '' })
       // tasks 表 upsert 载荷是 snake_case 列名
       const tasksUpsert = upsertCalls.find(u => u.table === 'wb_tasks')
-      expect(tasksUpsert?.payload).toEqual([{ id: 't1', title: '任务', focus: false, priority: 'low', status: 'todo', due_date: null, due_time: null, focus_date: null, tags: [], sort: 1, completed_at: null, created_at: '2026-08-01T00:00:00.000Z', repeat: null, checklist: null, note: null }])
+      expect(tasksUpsert?.payload).toEqual([{ id: 't1', title: '任务', focus: false, priority: 'low', status: 'todo', due_date: null, due_time: null, tags: [], sort: 1, completed_at: null, created_at: '2026-08-01T00:00:00.000Z', repeat: null, checklist: null, note: null }])
       // 只有 tasks 有数据 → 只有 1 次 upsert（其余 10 张空表只清空不写入）
       expect(upsertCalls.length).toBe(1)
     })
@@ -243,34 +243,21 @@ describe('定时提醒（2026-08-08）', () => {
     expect(tasks[0].dueTime).toBe('09:30')
   })
 
-  it('taskFromRow 映射 focus_date（焦点绑定日期）', async () => {
+  it('旧行 focus_date 不再映射进领域对象（焦点改为全局星标）', async () => {
     setRows('wb_tasks', [{ id: 't1', title: '任务', focus: true, priority: 'low', status: 'todo', due_date: '2026-08-08', due_time: null, focus_date: '2026-08-08', tags: [], sort: 1, completed_at: null, created_at: '2026-08-01T00:00:00.000Z' }])
-    const tasks = await repo.listTasks()
-    expect(tasks[0].focusDate).toBe('2026-08-08')
+    const [task] = await repo.listTasks()
+    expect(task.focus).toBe(true)
+    expect(task).not.toHaveProperty('focusDate')
   })
 
-  it('旧行 focus=true 无 focus_date 时按创建日惰性迁移（本地时区）', async () => {
-    setRows('wb_tasks', [{ id: 't1', title: '任务', focus: true, priority: 'low', status: 'todo', due_date: null, due_time: null, tags: [], sort: 1, completed_at: null, created_at: '2026-08-04T02:00:00.000Z' }])
-    const tasks = await repo.listTasks()
-    expect(tasks[0].focusDate).toBe(localDateOfISO('2026-08-04T02:00:00.000Z'))
+  it('updateTask 不再写 focus_date', async () => {
+    await repo.updateTask('t1', { focus: true })
+    expect(updateCalls[0].payload).not.toHaveProperty('focus_date')
   })
 
-  it('非焦点任务 focus_date 缺省映射为 null', async () => {
-    setRows('wb_tasks', [{ id: 't1', title: '任务', focus: false, priority: 'low', status: 'todo', due_date: null, due_time: null, tags: [], sort: 1, completed_at: null, created_at: '2026-08-01T00:00:00.000Z' }])
-    const tasks = await repo.listTasks()
-    expect(tasks[0].focusDate).toBeNull()
-  })
-
-  it('updateTask 载荷含 focus_date（snake_case）', async () => {
-    await repo.updateTask('t1', { focusDate: '2026-08-08' })
-    expect(updateCalls[0].payload).toHaveProperty('focus_date', '2026-08-08')
-  })
-
-  it('createTask 载荷含 focus_date（缺省 null）', async () => {
-    await repo.createTask({ title: 'x', focus: true, focusDate: '2026-08-08' })
-    expect(insertCalls[0]).toHaveProperty('focus_date', '2026-08-08')
-    await repo.createTask({ title: 'y' })
-    expect(insertCalls[1]).toHaveProperty('focus_date', null)
+  it('createTask 不再写 focus_date', async () => {
+    await repo.createTask({ title: 'x', focus: true })
+    expect(insertCalls[0]).not.toHaveProperty('focus_date')
   })
 
   it('examFromRow 映射 examTime', async () => {

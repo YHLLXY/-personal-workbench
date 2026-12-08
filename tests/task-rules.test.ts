@@ -7,7 +7,7 @@ const REPEAT = { freq: 'daily' as const, interval: 1, anchor: 'due' as const }
 const NOW = new Date('2026-09-06T10:00:00.000Z')
 
 function task(over: Partial<Task> = {}): Task {
-  return { id: 't1', title: '背单词', focus: false, priority: 'medium', status: 'todo', dueDate: TODAY, dueTime: '09:30', focusDate: null, tags: [], sort: 1, completedAt: null, createdAt: '2026-09-01T00:00:00.000Z', ...over }
+  return { id: 't1', title: '背单词', focus: false, priority: 'medium', status: 'todo', dueDate: TODAY, dueTime: '09:30', tags: [], sort: 1, completedAt: null, createdAt: '2026-09-01T00:00:00.000Z', ...over }
 }
 
 describe('completionPatch / reopenPatch（v1.34：两个完成入口共用同一条规则）', () => {

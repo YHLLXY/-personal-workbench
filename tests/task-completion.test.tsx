@@ -14,13 +14,13 @@ import { todayStr } from '../src/lib/db/types'
  */
 
 const REPEAT = {
-  id: 'r1', title: '每天背单词', focus: false, focusDate: null, priority: 'medium' as const,
+  id: 'r1', title: '每天背单词', focus: false, priority: 'medium' as const,
   status: 'todo' as const, dueDate: todayStr(), dueTime: null, tags: [], sort: 1,
   completedAt: null, createdAt: '2026-08-01T00:00:00.000Z',
   repeat: { freq: 'daily' as const, interval: 1, anchor: 'due' as const },
 }
 const PLAIN = {
-  id: 'p1', title: '交周报', focus: false, focusDate: null, priority: 'low' as const,
+  id: 'p1', title: '交周报', focus: false, priority: 'low' as const,
   status: 'todo' as const, dueDate: todayStr(), dueTime: null, tags: [], sort: 2,
   completedAt: null, createdAt: '2026-08-01T00:00:00.000Z',
 }

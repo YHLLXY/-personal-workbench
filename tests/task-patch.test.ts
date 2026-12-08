@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { applyTaskPatch, type Task } from '../src/lib/db/types'
 
-function t(partial: Partial<Task>): Task { return { id: 'x', title: 't', focus: false, priority: 'medium', status: 'todo', dueDate: null, dueTime: null, focusDate: null, tags: [], sort: 0, completedAt: null, createdAt: '', ...partial } }
+function t(partial: Partial<Task>): Task { return { id: 'x', title: 't', focus: false, priority: 'medium', status: 'todo', dueDate: null, dueTime: null, tags: [], sort: 0, completedAt: null, createdAt: '', ...partial } }
 
 describe('applyTaskPatch（乐观更新与仓储层共用的 completedAt 派生规则）', () => {
   it('status→done：立即派生完成时间（修复：乐观对象缺 completedAt，已完成区当帧收容不了任务，空帧闪没）', () => {

@@ -6,8 +6,8 @@ import { addDays } from '../src/lib/repeat'
 
 const TODAY = todayStr()
 const TASKS = [
-  { id: 't1', title: '读论文并回执', focus: false, focusDate: null, priority: 'high', status: 'todo', dueDate: TODAY, dueTime: null, tags: [], sort: 3, completedAt: null, createdAt: '2026-11-01T00:00:00.000Z' },
-  { id: 't2', title: '写回执', focus: false, focusDate: null, priority: 'medium', status: 'todo', dueDate: TODAY, dueTime: null, tags: [], sort: 2, completedAt: null, createdAt: '2026-11-01T00:00:00.000Z' },
+  { id: 't1', title: '读论文并回执', focus: false, priority: 'high', status: 'todo', dueDate: TODAY, dueTime: null, tags: [], sort: 3, completedAt: null, createdAt: '2026-11-01T00:00:00.000Z' },
+  { id: 't2', title: '写回执', focus: false, priority: 'medium', status: 'todo', dueDate: TODAY, dueTime: null, tags: [], sort: 2, completedAt: null, createdAt: '2026-11-01T00:00:00.000Z' },
 ]
 
 vi.mock('@/lib/db', () => ({

@@ -18,14 +18,17 @@ vi.mock('@/lib/db', () => ({
   isCloudMode: false,
   repository: {
     listTasks: vi.fn(async () => [
-      { id: 't1', title: '写实验报告', focus: false, focusDate: null, priority: 'medium', status: 'todo', dueDate: TODAY, dueTime: '14:00', tags: [], sort: 1, completedAt: null, createdAt: '2026-08-01T00:00:00.000Z' },
-      { id: 't2', title: '复习高数', focus: false, focusDate: null, priority: 'low', status: 'done', dueDate: TODAY, dueTime: null, tags: [], sort: 2, completedAt: `${TODAY}T03:00:00.000Z`, createdAt: '2026-08-01T00:00:00.000Z' },
+      { id: 't1', title: '写实验报告', focus: false, priority: 'medium', status: 'todo', dueDate: TODAY, dueTime: '14:00', tags: [], sort: 1, completedAt: null, createdAt: '2026-08-01T00:00:00.000Z' },
+      { id: 't2', title: '复习高数', focus: false, priority: 'low', status: 'done', dueDate: TODAY, dueTime: null, tags: [], sort: 2, completedAt: `${TODAY}T03:00:00.000Z`, createdAt: '2026-08-01T00:00:00.000Z' },
     ]),
     listExams: vi.fn(async () => [
       { id: 'e1', title: '高数期末', examDate: dateOffset(3), examTime: '09:00', subject: null, note: null, createdAt: '2026-08-01T00:00:00.000Z' },
     ]),
     updateTask: vi.fn(async () => ({}) as never),
-    listPlanItems: vi.fn(async () => []),
+    listPlanItems: vi.fn(async () => [
+      { planDate: TODAY, taskId: 't1', title: '写实验报告', goalId: null, amount: null, doneAt: null, movedTo: null, createdAt: `${TODAY}T00:00:00.000Z` },
+      { planDate: TODAY, taskId: 't2', title: '复习高数', goalId: null, amount: null, doneAt: `${TODAY}T03:00:00.000Z`, movedTo: null, createdAt: `${TODAY}T00:00:00.000Z` },
+    ]),
     upsertPlanItem: vi.fn(async () => ({}) as never),
     deletePlanItem: vi.fn(async () => {}),
   } as never,
@@ -95,7 +98,7 @@ describe('DailySummary', () => {
   it('勾选「每天」任务 → 走重复任务规则（不写 status，滚到下一期），不会终结序列', async () => {
     // v1.35 回归：这里原先直接 updateTask({ status: 'done' })，勾掉一条每日任务就会让整条序列消失
     vi.mocked(repository.listTasks).mockResolvedValueOnce([
-      { id: 'r1', title: '背单词', focus: false, focusDate: null, priority: 'medium', status: 'todo', dueDate: TODAY, dueTime: null, tags: [], sort: 1, completedAt: null, createdAt: '2026-08-01T00:00:00.000Z', repeat: { freq: 'daily', interval: 1, anchor: 'due' } },
+      { id: 'r1', title: '背单词', focus: false, priority: 'medium', status: 'todo', dueDate: TODAY, dueTime: null, tags: [], sort: 1, completedAt: null, createdAt: '2026-08-01T00:00:00.000Z', repeat: { freq: 'daily', interval: 1, anchor: 'due' } },
     ] as never)
     renderSummary()
     const row = await screen.findByText('背单词')
