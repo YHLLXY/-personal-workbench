@@ -1,7 +1,9 @@
+import { useTaskActions } from './use-task-actions'
+import { isDoneForToday } from '@/lib/task-rules'
 import { Link } from 'react-router-dom'
 import { CheckCircle2, Star, ArrowRight, Flame } from 'lucide-react'
 import { OverviewSummary } from './overview-summary'
-import { useTasks, isTodayScope } from './api'
+import { useTasks, todayTasks } from './api'
 import { useExamsSoon, daysUntil } from '../study/api'
 import { todayStr } from '@/lib/db/types'
 import { dayLabel } from '@/lib/day-plan'
@@ -17,8 +19,9 @@ export default function OverviewHome() {
   const nextExam = exams?.[0]
   const today = todayStr()
   // 今日口径：只显示今天的任务（历史逾期由 KPI 条「逾期 N 项」承接，不混入本卡片）
-  const list = (tasks ?? []).filter(t => isTodayScope(t, today) && t.status !== 'done').slice(0, 5)
-  const focusList = (tasks ?? []).filter(t => t.focus && t.status !== 'done').slice(0, 3)
+  const { toggle, pending } = useTaskActions()
+  const list = todayTasks(tasks ?? [], today).slice(0, 5)
+  const focusList = (tasks ?? []).filter(t => t.focus && !isDoneForToday(t, today)).slice(0, 3)
   const focusMeta = (t: { dueDate: string | null; status: string }) =>
     t.dueDate ? dayLabel(t.dueDate, today) : t.status === 'someday' ? '将来' : '待安排'
 
@@ -54,8 +57,11 @@ export default function OverviewHome() {
           ? <p className="text-xs text-muted-foreground py-3">今天没有到期任务</p>
           : list.map(t => (
             <div key={t.id} className="flex items-center gap-2.5 text-sm py-2 border-b border-border/60 last:border-0">
-              <span className={`size-4 rounded border-[1.5px] shrink-0 ${t.status === 'done' ? 'bg-primary border-primary' : 'border-muted-foreground/40'}`} />
-              <span className={`truncate flex-1 ${t.status === 'done' ? 'line-through text-muted-foreground' : ''}`}>{t.title}</span>
+              <button type="button" disabled={pending.has(t.id)} aria-label={'完成「' + t.title + '」'} onClick={() => toggle(t)}
+                className="size-11 -m-2.5 grid place-items-center disabled:opacity-40">
+                <span className="size-4 rounded border-[1.5px] border-foreground/50" />
+              </button>
+              <span className="truncate flex-1">{t.title}</span>
               {t.focus && <Star className="size-3.5 text-primary" strokeWidth={1.7} fill="currentColor" />}
             </div>
           ))}

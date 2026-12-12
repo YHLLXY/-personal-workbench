@@ -131,10 +131,17 @@ describe('EveningWrapUp 整理今日余项', () => {
   })
 
   it('撤销只还原成功项及其操作前快照', async () => {
+    // 真实页面在改期后会把 t1 从今日移走，全量缓存中仍有 t1。
+    qc.setQueryData(['planItems'], [])
     renderSheet()
     fireEvent.click(pick('读论文并回执', '明天'))
     fireEvent.click(screen.getByRole('button', { name: '应用 1 项调整' }))
-    await waitFor(() => expect(repository.updateTask).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    qc.setQueryData(['tasks'], [{ ...TASKS[0], dueDate: TOMORROW }])
+    vi.mocked(repository.listPlanItems).mockResolvedValueOnce([{
+      planDate: TOMORROW, taskId: 't1', title: TASKS[0].title, amount: null,
+      goalId: null, doneAt: null, movedTo: null, createdAt: TASKS[0].createdAt,
+    }])
     const action = vi.mocked(toast.success).mock.calls[0][1]?.action as { label: string; onClick: () => void } | undefined
     expect(action?.label).toBe('撤销')
     action?.onClick()

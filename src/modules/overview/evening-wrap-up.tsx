@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
 import { addDays } from '@/lib/repeat'
 import { todayStr, type Task } from '@/lib/db/types'
-import { useTaskMutations } from './api'
-import { usePlanWrites, type PlanWriteResult } from './day-plan-api'
+import { taskKeys, useTaskMutations } from './api'
+import { usePlanWrites, type MoveSnapshot, type PlanWriteResult } from './day-plan-api'
 import { dayLabel, type DayPlanStats } from '@/lib/day-plan'
 import { cn } from '@/lib/utils'
 
@@ -33,6 +34,7 @@ interface AppliedRow {
   after: { dueDate: string | null; status: Task['status'] }
   /** 有目的日才有计划项的 from/to 两行；待安排/将来不写伪日期 */
   toDate: string | null
+  snapshot?: MoveSnapshot
   failed?: boolean
   /** 任务成功、计划项失败：只提示统计未同步，不重做任务 */
   planUnsynced?: boolean
@@ -63,9 +65,8 @@ export function EveningWrapUp({ open, onOpenChange, tasks, stats, planError }: {
   const [phase, setPhase] = useState<'edit' | 'done'>('edit')
   const [applied, setApplied] = useState<AppliedRow[]>([])
   const [busy, setBusy] = useState(false)
-  // 撤销时用它核对「任务是否已被另一台设备改过」，避免覆盖后续操作
-  const tasksRef = useRef(tasks)
-  useEffect(() => { tasksRef.current = tasks }, [tasks])
+  // 改期成功后任务已离开今日列表，从全量任务缓存核对撤销前状态。
+  const qc = useQueryClient()
 
   useEffect(() => {
     if (!open) return
@@ -117,6 +118,7 @@ export function EveningWrapUp({ open, onOpenChange, tasks, stats, planError }: {
       const before = { dueDate: t.dueDate, status: t.status }
       const patch = patchFor(choice)
       const toDate = choice.kind === 'tomorrow' ? tomorrow : choice.kind === 'date' ? (choice.date ?? null) : null
+      const snapshot = toDate ? plan.moveSnapshot(t, toDate) : undefined
       try {
         await update.mutateAsync({ id: t.id, patch })
         let planResult: PlanWriteResult = { ok: true }
@@ -125,7 +127,7 @@ export function EveningWrapUp({ open, onOpenChange, tasks, stats, planError }: {
           id: t.id, title: t.title, label: labelFor(choice), choice, task: t,
           before,
           after: { dueDate: patch.dueDate !== undefined ? patch.dueDate : t.dueDate, status: patch.status ?? t.status },
-          toDate,
+          toDate, snapshot,
           planUnsynced: !planResult.ok,
         })
       } catch {
@@ -137,18 +139,17 @@ export function EveningWrapUp({ open, onOpenChange, tasks, stats, planError }: {
   }
 
   /** 撤销：只还原成功项；任务已在别处改过时拒绝，避免覆盖后续操作 */
-  function undoRows(list: AppliedRow[]) {
+  async function undoRows(list: AppliedRow[]) {
     for (const row of list) {
-      const cur = tasksRef.current.find(t => t.id === row.id)
-      if (!cur) continue
-      const matchesAfter = cur.dueDate === row.after.dueDate && cur.status === row.after.status
-      const matchesBefore = cur.dueDate === row.before.dueDate && cur.status === row.before.status
-      if (!matchesAfter && !matchesBefore) {
-        toast.error(`「${row.title}」已在其他设备变更，请刷新后再撤销`)
+      const cur = qc.getQueryData<Task[]>(taskKeys.all)?.find(t => t.id === row.id)
+      if (!cur || cur.dueDate !== row.after.dueDate || cur.status !== row.after.status || cur.completedAt !== row.task.completedAt) {
+        toast.error('「' + row.title + '」已变更，无法撤销')
         continue
       }
-      update.mutate({ id: row.id, patch: { ...row.before } })
-      if (row.toDate) void plan.unmove(row.task, row.before.dueDate ?? today, row.toDate)
+      try {
+        await update.mutateAsync({ id: row.id, patch: { ...row.before } })
+        if (row.toDate && !(await plan.unmove(row.task, row.toDate, row.snapshot)).ok) toast.warning('已撤销，统计未同步')
+      } catch { /* 更新失败由任务 mutation 提示 */ }
     }
   }
 
@@ -163,7 +164,7 @@ export function EveningWrapUp({ open, onOpenChange, tasks, stats, planError }: {
     if (ok.length === 0) { toast.error('没有调整成功，可在面板内重试失败项'); return }
     toast.success(`已应用 ${ok.length} 项调整`, {
       description: out.filter(r => !r.failed).map(r => `${r.title} → ${r.label}`).join(' · '),
-      action: { label: '撤销', onClick: () => undoRows(ok) },
+      action: { label: '撤销', onClick: () => void undoRows(ok) },
       duration: 8000,
     })
   }

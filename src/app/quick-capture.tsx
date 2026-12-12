@@ -10,6 +10,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { toast } from 'sonner'
 import { todayStr } from '@/lib/db/types'
 import { cn } from '@/lib/utils'
+import { parseQuickTask } from '@/modules/overview/task-planning'
+import { dayLabel } from '@/lib/day-plan'
 import { taskKeys } from '@/modules/overview/api'
 import { noteKeys } from '@/modules/news/api'
 import { habitLogKeys } from '@/modules/health/api'
@@ -39,8 +41,11 @@ export function QuickCapture() {
     return () => window.removeEventListener('keydown', onKey)
   }, [setOpen])
 
+  const [literal, setLiteral] = useState(false)
+  const today = todayStr()
+  const draft = parseQuickTask(title, today, today, literal)
   const addTask = useMutation({
-    mutationFn: () => repository.createTask(toSomeday ? { title, status: 'someday', dueDate: null } : { title, dueDate: todayStr() }),
+    mutationFn: () => repository.createTask(toSomeday ? { title: title.trim(), status: 'someday', dueDate: null } : draft),
     onSuccess: () => { qc.invalidateQueries({ queryKey: taskKeys.all }); toast.success(toSomeday ? '已存入将来收件箱' : '任务已添加'); reset() },
     onError: () => toast.error('添加失败'),
   })
@@ -64,7 +69,7 @@ export function QuickCapture() {
     onError: () => toast.error('打卡失败'),
   })
 
-  function reset() { setTitle(''); setContent(''); setToSomeday(false); setOpen(false) }
+  function reset() { setTitle(''); setContent(''); setToSomeday(false); setLiteral(false); setOpen(false) }
   if (!open) return null
 
   return (
@@ -81,11 +86,17 @@ export function QuickCapture() {
           <button onClick={() => setOpen(false)} aria-label="关闭快速捕获" className="ml-auto p-1.5 text-muted-foreground hover:bg-muted rounded-lg"><X className="size-4" /></button>
         </div>
         {tab === 'task' && (
-          <form onSubmit={e => { e.preventDefault(); if (title.trim()) addTask.mutate() }} className="space-y-3">
-            <Input autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder={toSomeday ? '要做什么？先存进将来' : '要做什么？今天到期'} />
+          <form onSubmit={e => { e.preventDefault(); if (title.trim() && !addTask.isPending) addTask.mutate() }} className="space-y-3">
+            <Input autoFocus value={title} readOnly={addTask.isPending}
+              onKeyDown={e => { if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault() }}
+              onChange={e => { setTitle(e.target.value); if (!e.target.value) setLiteral(false) }} placeholder={toSomeday ? '要做什么？先存进将来' : '要做什么？今天到期'} />
+            {!toSomeday && (literal || draft.title !== title.trim()) && <div className="flex gap-2 text-xs">
+              <span className="flex-1 break-all">{[dayLabel(draft.dueDate ?? today, today), draft.dueTime, ...(draft.tags ?? []).map(t => '#' + t)].filter(Boolean).join(' · ')}</span>
+              <button type="button" className="underline" onClick={() => setLiteral(!literal)}>{literal ? '识别日期和标签' : '按原文保存'}</button>
+            </div>}
             <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
               <Checkbox checked={toSomeday} onCheckedChange={v => setToSomeday(v === true)} />
-              存入将来收件箱（不占今日，今日页「将来」区可见）
+              存入将来收件箱（不占今日，任务页「以后」区可见）
             </label>
             <Button type="submit" className="w-full" disabled={!title.trim() || addTask.isPending}>添加任务</Button>
           </form>

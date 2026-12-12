@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ChevronDown, Star } from 'lucide-react'
+import { usePlanWrites } from './day-plan-api'
 import { useTaskMutations } from './api'
 import { toast } from 'sonner'
 import { todayStr } from '@/lib/db/types'
@@ -34,8 +35,9 @@ const clampInterval = (n: number) => Math.min(30, Math.max(1, Math.floor(n) || 1
  * 提交按钮吸底——键盘弹出时它仍然在屏幕上（这是移动端表单最容易踩的坑）。
  * 桌面端与移动端共用这一个表单，只是外壳不同（Dialog / 底部 Sheet）。
  */
-export function TaskForm({ editing, onDone }: { editing?: Task | null; onDone: () => void }) {
+export function TaskForm({ editing, onDone, initialDate = todayStr() }: { initialDate?: string | null; editing?: Task | null; onDone: () => void }) {
   const { create, update } = useTaskMutations()
+  const plan = usePlanWrites()
   const [title, setTitle] = useState('')
   const [note, setNote] = useState('')
   const [status, setStatus] = useState<Task['status']>('todo') // 四态：待办 / 进行中 / 将来 / 已完成（只读）
@@ -63,7 +65,7 @@ export function TaskForm({ editing, onDone }: { editing?: Task | null; onDone: (
     setStatusTouched(false)
     setPriority(editing?.priority ?? 'medium')
     setFocus(editing?.focus ?? false)
-    setDueDate(editing?.dueDate ?? todayStr())
+    setDueDate((editing ? editing.dueDate : initialDate) ?? '')
     setDueTime(editing?.dueTime ?? '')
     setTagsText(editing?.tags?.join('，') ?? '')
     setSavedDate(null)
@@ -83,7 +85,7 @@ export function TaskForm({ editing, onDone }: { editing?: Task | null; onDone: (
     } else {
       setRepeatPreset('none'); setRepeatInterval(1); setRepeatUnit('daily'); setRepeatWeekdays([]); setRepeatAnchor('due')
     }
-  }, [editing])
+  }, [editing, initialDate])
 
   const showWeekdayChips = repeatPreset === 'weekly' || (repeatPreset === 'custom' && repeatUnit === 'weekly')
 
@@ -123,7 +125,7 @@ export function TaskForm({ editing, onDone }: { editing?: Task | null; onDone: (
   }
 
   function submit() {
-    if (!title.trim()) return
+    if (!title.trim() || create.isPending || update.isPending) return
     const tags = tagsText.split(/[,，]/).map(s => s.trim()).filter(Boolean)
     const payload: TaskInput = {
       title: title.trim(),
@@ -143,7 +145,14 @@ export function TaskForm({ editing, onDone }: { editing?: Task | null; onDone: (
     if (note.trim()) payload.note = note.trim()
     else if (editing?.note) payload.note = null
     const onSuccess = () => { onDone(); toast.success(editing ? '已保存' : '已添加') }
-    if (editing) update.mutate({ id: editing.id, patch: payload }, { onSuccess })
+    if (editing) update.mutate({ id: editing.id, patch: payload }, { onSuccess: () => {
+      if (editing.status !== 'done' && payload.dueDate && payload.dueDate !== editing.dueDate) {
+        void plan.move(editing, payload.dueDate, todayStr()).then(result => {
+          if (!result.ok) toast.warning('日期已保存，统计未同步')
+        })
+      }
+      onSuccess()
+    } })
     else create.mutate(payload, { onSuccess })
   }
 

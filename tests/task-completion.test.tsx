@@ -129,4 +129,36 @@ describe('useTaskActions 统一完成入口', () => {
     act(() => result.current.completeMany([]))
     expect(repository.updateTask).not.toHaveBeenCalled()
   })
+
+  it('主写失败时不写统计，不执行成功回调', async () => {
+    vi.mocked(repository.updateTask).mockRejectedValueOnce(new Error('failed'))
+    const after = vi.fn()
+    const { result } = renderHook(() => useTaskActions(), { wrapper })
+    act(() => result.current.complete(REPEAT, { after }))
+    await waitFor(() => expect(result.current.pending.size).toBe(0))
+    expect(repository.updateTask).toHaveBeenCalledTimes(1)
+    expect(repository.upsertPlanItem).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
+  })
+  it('重复任务只撤本次，保留往日账本，双击只写一次', async () => {
+    const row = { planDate: todayStr(), taskId: 'r1', title: '复习', goalId: null, amount: null, doneAt: new Date().toISOString(), movedTo: null, createdAt: '' }
+    vi.mocked(repository.listPlanItems).mockResolvedValueOnce([
+      { ...row, planDate: '2025-01-01', doneAt: '2025-01-01T02:00:00.000Z' }, row,
+    ])
+    const { result } = renderHook(() => useTaskActions(), { wrapper })
+    act(() => { result.current.reopen(REPEAT); result.current.reopen(REPEAT) })
+    await waitFor(() => expect(repository.upsertPlanItem).toHaveBeenCalledTimes(1))
+    expect(repository.updateTask).toHaveBeenCalledTimes(1)
+    expect(repository.upsertPlanItem).toHaveBeenCalledWith({ planDate: todayStr(), taskId: 'r1', doneAt: null })
+  })
+  it('无日期任务排入明天不产生今天的改期行，同日改期不写', async () => {
+    const { result } = renderHook(() => useTaskActions(), { wrapper })
+    await act(async () => {
+      await result.current.reschedule(PLAIN, todayStr())
+      await result.current.reschedule({ ...PLAIN, dueDate: null }, '2030-01-01')
+    })
+    expect(repository.updateTask).toHaveBeenCalledTimes(1)
+    expect(repository.upsertPlanItem).toHaveBeenCalledTimes(1)
+    expect(repository.upsertPlanItem).toHaveBeenCalledWith(expect.objectContaining({ planDate: '2030-01-01' }))
+  })
 })

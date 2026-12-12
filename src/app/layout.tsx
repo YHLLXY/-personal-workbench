@@ -113,6 +113,12 @@ export function Shell() {
             <Search className="size-3.5" /> 搜索任务、笔记、热点…
             <kbd className="text-[10px] border border-border rounded px-1">⌘K</kbd>
           </button>
+          {location.pathname === '/tasks' && (
+            <Button variant="ghost" size="icon" className="ml-auto sm:ml-0 md:hidden" aria-label="快速捕获"
+              onClick={() => { setCaptureTab('task'); setCaptureOpen(true) }}>
+              <Plus className="size-5" />
+            </Button>
+          )}
           <Button variant="ghost" size="icon" className="sm:hidden" aria-label="搜索" onClick={() => setPaletteOpen(true)}>
             <Search className="size-4" />
           </Button>
@@ -151,11 +157,11 @@ export function Shell() {
         ))}
       </nav>
 
-      {/* 移动端 FAB */}
-      <button onClick={() => { setCaptureTab('task'); setCaptureOpen(true) }} aria-label="快速捕获"
+      {/* 任务页已有快速输入，跨模块捕获移到顶栏，避免遮住任务操作。 */}
+      {location.pathname !== '/tasks' && <button onClick={() => { setCaptureTab('task'); setCaptureOpen(true) }} aria-label="快速捕获"
         className="md:hidden fixed bottom-20 right-4 z-30 size-12 rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30 flex items-center justify-center">
         <Plus className="size-5" />
-      </button>
+      </button>}
 
       <CommandPalette />
       <QuickCapture />

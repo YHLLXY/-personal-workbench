@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { repository } from '@/lib/db'
-import type { PlanItem, Task } from '@/lib/db/types'
-import { completePlanInput, materialize, reopenPlanInput, reschedulePlan } from '@/lib/day-plan'
+import { localDateOfISO, type PlanItem, type Task } from '@/lib/db/types'
+import { completePlanInput, materialize, reschedulePlan } from '@/lib/day-plan'
 
 export const planKeys = { all: ['planItems'] as const }
 
@@ -43,9 +43,9 @@ export function usePlanMaterialize(tasks: Task[] | undefined, items: PlanItem[] 
 /**
  * 计划项的写路径（完成 / 撤销 / 改期 / 撤销改期）。
  *
- * 全部 fire-and-forget + 静默降级：计划项是"事实记录"，不是主状态。
- * 任务本身的完成先落库，计划项写失败只影响复盘精度，不影响用户手上这件事。
+ * 任务确认后写统计。失败单独报告，不能重做主写。
  */
+export interface MoveSnapshot { origin?: PlanItem; target?: PlanItem }
 export type PlanWriteResult = { ok: true } | { ok: false }
 
 export function usePlanWrites() {
@@ -63,29 +63,41 @@ export function usePlanWrites() {
   }
   return {
     /** 完成：upsert done_at（计划项可能还没物化——用户一进页面就勾完成） */
-    done: (t: Task, today: string) => run(() => repository.upsertPlanItem(completePlanInput(t, today))),
-    /** 撤销完成：清 done_at，行保留。
-     *  不能拿 t.dueDate 当行键——重复任务完成后 dueDate 已经滚到下一期，撤销时它指向的是明天，
-     *  照它去写会（a）今天那条的 done_at 留脏、（b）明天凭空多一条空计划。
-     *  所以先按 taskId 找出「真正有完成时间」的那几行，再按它们各自的 planDate 精确清空。 */
+    done: (t: Task, today: string, at?: string | null) => run(() => repository.upsertPlanItem(completePlanInput(t, today, at ? new Date(at) : undefined))),
+    /** 每天只允许完成一期。完成日和计划日可能不同，不能清理整条重复序列。 */
     undone: (t: Task, today: string) => run(async () => {
       const items = await repository.listPlanItems()
-      const done = items.filter(i => i.taskId === t.id && i.doneAt !== null)
-      const rows = done.length > 0
-        ? done.map(i => ({ planDate: i.planDate, taskId: i.taskId, title: i.title, doneAt: null }))
-        : [reopenPlanInput(t, today)]
-      for (const r of rows) await repository.upsertPlanItem(r)
+      const row = items.filter(i => i.taskId === t.id && i.doneAt && localDateOfISO(i.doneAt) === today)
+        .sort((a, b) => Date.parse(b.doneAt!) - Date.parse(a.doneAt!))[0]
+      if (row) await repository.upsertPlanItem({ planDate: row.planDate, taskId: t.id, doneAt: null })
     }),
     /** 改期：旧行 moved_to + 新行补一条 */
     move: (t: Task, toDate: string, today: string) => {
       const { from, to } = reschedulePlan(t, toDate, today)
-      return run(async () => { await repository.upsertPlanItem(from); await repository.upsertPlanItem(to) })
+      return run(async () => {
+        if (t.dueDate === toDate) return
+        if (t.dueDate) await repository.upsertPlanItem({ ...from, title: t.title })
+        await repository.upsertPlanItem({ ...to, goalId: t.goalId ?? null, amount: t.progressAmount ?? null })
+      })
     },
-    /** 撤销改期：旧行 moved_to 清空 + 抹掉目标日那条（否则目标日留下幽灵计划） */
-    unmove: (t: Task, fromDate: string, toDate: string) =>
+    /** 目的日可能本来就有行（多次改期回到同一天）。只删本次创建的未完成行。 */
+    moveSnapshot: (t: Task, date: string): MoveSnapshot | undefined => {
+      const items = qc.getQueryData<PlanItem[]>(planKeys.all)
+      if (!items) return undefined
+      return {
+        origin: items.find(i => i.taskId === t.id && i.planDate === t.dueDate),
+        target: items.find(i => i.taskId === t.id && i.planDate === date),
+      }
+    },
+    unmove: (t: Task, date: string, before?: MoveSnapshot) =>
       run(async () => {
-        await repository.upsertPlanItem({ planDate: fromDate, taskId: t.id, movedTo: null })
-        await repository.deletePlanItem(toDate, t.id)
+        if (t.dueDate === date) return
+        if (t.dueDate) await repository.upsertPlanItem({ planDate: t.dueDate, taskId: t.id, movedTo: before?.origin?.movedTo ?? null })
+        if (!before) throw new Error('缺少改期前快照，保留目标行')
+        const target = (await repository.listPlanItems()).find(i => i.taskId === t.id && i.planDate === date)
+        if (!target || target.doneAt || target.movedTo) return
+        if (before.target) await repository.upsertPlanItem(before.target)
+        else await repository.deletePlanItem(date, t.id)
       }),
   }
 }

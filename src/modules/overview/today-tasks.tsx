@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useTasks, useTaskMutations, todayDone, recentOverdue, oldOverdue, filterTasks } from './api'
+import { useTasks, useTaskMutations, todayTasks, todayDone, recentOverdue, oldOverdue, filterTasks } from './api'
 import { useTaskActions } from './use-task-actions'
 import { usePlanItems, usePlanMaterialize } from './day-plan-api'
 import { TaskItem } from './task-item'
@@ -10,8 +10,9 @@ import { TaskActionsSheet } from './task-actions-sheet'
 import { useConfirm } from '@/components/confirm-context'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { CalendarClock, ChevronDown, MoreHorizontal, Plus, Star } from 'lucide-react'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { ChevronDown, ListFilter, Plus, Search, Star, X, CirclePlay } from 'lucide-react'
+import { QuickTask, WeekPicker } from './task-planner'
+import { nextWeek } from './task-planning'
 import { localDateOfISO, todayStr, type PlanItem } from '@/lib/db/types'
 import { isDoneForToday } from '@/lib/task-rules'
 import { addDays } from '@/lib/repeat'
@@ -60,7 +61,7 @@ export default function TodayTasks() {
   const { data: tasks, isLoading, isError } = useTasks()
   const { update } = useTaskMutations()
   // 完成 / 撤销 / 批量完成 / 改期 都走唯一入口（v1.35）：规则在 lib/task-rules，回执与落库在 hook 里
-  const { toggle, reopen, completeMany, reschedule, removeTask, defer, shelve, toggleDoing } = useTaskActions()
+  const { pending, toggle, reopen, completeMany, postponeMany, skipOnce, reschedule, removeTask, defer, shelve, toggleDoing } = useTaskActions()
   const confirm = useConfirm()
   const [params, setParams] = useSearchParams()
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -70,8 +71,7 @@ export default function TodayTasks() {
   const [tag, setTag] = useState<string | null>(null) // 当前标签筛选，null=全部
   const [query, setQuery] = useState('') // 标题关键词
   const [doneOpen, setDoneOpen] = useState(true) // 已完成分区默认展开：刚勾完就能看到划线，误触可立刻撤销
-  const [somedayMenuId, setSomedayMenuId] = useState<string | null>(null) // 将来区 ⋯ 菜单（受控，同一时刻至多一个展开）
-  const [somedayDate, setSomedayDate] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
   const today = todayStr()
   const tomorrow = addDays(today, 1)
   const weekEnd = addDays(today, 7)
@@ -88,6 +88,19 @@ export default function TodayTasks() {
     else p.delete('filter')
     return p
   }, { replace: true })
+  const days = nextWeek(tasks ?? [], today)
+  const selected = tab === 'tomorrow' && !filter ? days.find(d => d.date === params.get('date'))?.date : undefined
+  const initialDate = filter ? today : tab === 'later' ? null : tab === 'tomorrow' ? selected ?? tomorrow : today
+  const selectDay = (date?: string) => {
+    setParams(date ? { day: 'tomorrow', date } : { day: 'tomorrow' }, { replace: true })
+  }
+  const showCreated = (date: string | null) => {
+    setQuery('')
+    setTag(null)
+    if (!date) setTab('later')
+    else if (date === today) setTab('today')
+    else selectDay(date)
+  }
   // 计划快照（v1.35）：进入今日页把「今天该有计划项但还没有」的任务补成行，复盘才有当天分母
   const { data: planItems, isError: planError } = usePlanItems()
   usePlanMaterialize(tasks, planItems, today)
@@ -108,16 +121,7 @@ export default function TodayTasks() {
   const postponeAllRecent = async (list: Task[]) => {
     if (list.length === 0) return
     if (!(await confirm({ title: '顺延 ' + list.length + ' 项逾期任务？', description: '到期日改成今天，任务回到「今日」段。', confirmLabel: '顺延' }))) return
-    const originals = new Map(list.map(t => [t.id, t.dueDate] as const))
-    list.forEach(t => update.mutate({ id: t.id, patch: { dueDate: today } }))
-    toast.success('已顺延 ' + list.length + ' 项', {
-      action: { label: '撤销', onClick: () => originals.forEach((d, id) => update.mutate({ id, patch: { dueDate: d } })) },
-      duration: 5000,
-    })
-  }
-  // v1.24 G：将来任务转正式待办并指定到期日
-  const moveSomedayTo = (t: Task, date: string) => {
-    update.mutate({ id: t.id, patch: { status: 'todo', dueDate: date } }, { onSuccess: () => { toast.success('已排到 ' + date); setSomedayMenuId(null) } })
+    postponeMany(list)
   }
 
   // 先按标签/关键词过滤；someday 单独分流，避免同任务重复出现
@@ -125,23 +129,25 @@ export default function TodayTasks() {
   const pool = filtered.filter(t => t.status !== 'someday')
   const someday = filtered.filter(t => t.status === 'someday')
   // 今天的未完成列表只收 dueDate=今天；逾期、焦点、进行中都不再混入（焦点/进行中只做筛选）
-  const todayList = pool.filter(t => t.dueDate === today && !isDoneForToday(t, today))
+  const allToday = todayTasks(tasks ?? [], today)
+  const todayList = todayTasks(pool, today)
   const doneToday = todayDone(pool, today)
   const recent = recentOverdue(pool, today)
   const old = oldOverdue(pool, today)
   const overdue = [...recent, ...old]
+  const overdueCount = recentOverdue(tasks ?? [], today).length + oldOverdue(tasks ?? [], today).length
   // 「明天 / 以后」段：未完成且有日期（或待安排/将来）。isDoneForToday 的任务已经在「今天完成」区，不重复出现
   const upcoming = pool.filter(t => t.status !== 'done' && !isDoneForToday(t, today) && t.dueDate !== null && t.dueDate > today)
-  const tomorrowList = upcoming.filter(t => t.dueDate === tomorrow)
-  const nearList = upcoming.filter(t => t.dueDate! > tomorrow && t.dueDate! <= weekEnd)
+  const tomorrowList = upcoming.filter(t => t.dueDate === tomorrow && (!selected || selected === tomorrow))
+  const nearList = upcoming.filter(t => t.dueDate! > tomorrow && t.dueDate! <= weekEnd && (!selected || t.dueDate === selected))
   const farList = upcoming.filter(t => t.dueDate! > weekEnd)
   // 待安排：无日期的 todo 与 doing（doing 清空日期后就落在这里，不能因为状态而隐形）
   const unscheduled = pool.filter(t => t.dueDate === null && (t.status === 'todo' || t.status === 'doing'))
   const allTags = [...new Set((tasks ?? []).flatMap(t => t.tags))] // 全部任务的去重标签
   const filtering = Boolean(tag || query.trim())
   // 跨日期筛选：焦点是全局星标，进行中是跨日期状态；激活时覆盖页签内容
-  const focusList = filtered.filter(t => t.focus && t.status !== 'done')
-  const doingList = filtered.filter(t => t.status === 'doing')
+  const focusList = filtered.filter(t => t.focus && !isDoneForToday(t, today))
+  const doingList = filtered.filter(t => t.status === 'doing' && !isDoneForToday(t, today))
   const crossSource = filter === 'focus' ? focusList : filter === 'doing' ? doingList : []
   const crossGroups = (() => {
     const map = new Map<string, Task[]>()
@@ -157,40 +163,50 @@ export default function TodayTasks() {
   // v1.24 E：今日区手动拖拽排序——半序只写被拖项一项（上/下邻 sort 中点），焦点/doing 分组由比较器保持
   const todayById = new Map(todayList.map(t => [t.id, t]))
   const drag = useDragSort(todayList.map(t => t.id), (newOrder, movedId) => {
-    const i = newOrder.indexOf(movedId)
-    const prevSort = i > 0 ? todayById.get(newOrder[i - 1])?.sort : undefined
-    const nextSort = i < newOrder.length - 1 ? todayById.get(newOrder[i + 1])?.sort : undefined
+    const moved = todayById.get(movedId)
+    if (!moved) return
+    const peers = newOrder.filter(id => {
+      const other = todayById.get(id)
+      return other?.focus === moved.focus && other.status === moved.status
+    })
+    const i = peers.indexOf(movedId)
+    if (todayList.filter(t => peers.includes(t.id))[i]?.id === movedId) {
+      toast.info('焦点和进行中优先，只能在同组内排序')
+      return
+    }
+    const prevSort = todayById.get(peers[i - 1])?.sort
+    const nextSort = todayById.get(peers[i + 1])?.sort
     update.mutate({ id: movedId, patch: { sort: midpointSort(prevSort, nextSort) } })
   })
 
   // 页签计数：今天用计划快照（含已改期走但仍属今日分母的项）；快照不可用时退回今日到期数
-  const todayCount = planStats?.planned ?? todayList.length
-  const counts: Record<DayTab, number> = { today: todayCount, tomorrow: tomorrowList.length + nearList.length, later: farList.length + unscheduled.length + someday.length }
-  const nearGroups = useMemo(() => groupByDate(nearList), [nearList])
-  const farGroups = useMemo(() => groupByDate(farList), [farList])
+  const todayCount = planStats?.planned ?? allToday.length
+  const counts: Record<DayTab, number> = { today: todayCount, tomorrow: upcoming.filter(t => t.dueDate! <= weekEnd).length, later: farList.length + unscheduled.length + someday.length }
+  const nearGroups = groupByDate(nearList)
+  const farGroups = groupByDate(farList)
 
   /** 一段里的普通任务卡（明天/以后共用）：卡上只有勾选、标题、⋯；其余都在操作面板里 */
   const renderRow = (t: Task) => (
-    <TaskItem key={t.id} task={t} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
+    <TaskItem key={t.id} task={t} busy={pending.has(t.id)} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
   )
 
   return (
-    // pb-16：移动端 FAB 常驻右下角，最后一张卡的 ⋯ 不能被它压住（v1.35 移动端收口）
-    <div ref={rootRef} className="mx-auto max-w-3xl pb-16 md:pb-0">
-      <div className="flex items-start justify-between gap-2 mb-3">
+    <div ref={rootRef} className="mx-auto max-w-3xl xl:max-w-5xl">
+      <div className="flex items-start justify-between gap-2 mb-2 sm:mb-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-bold">任务</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
+          <h1 className="text-2xl font-semibold tracking-tight">任务</h1>
+          <p className="text-xs sm:text-sm text-foreground/80 mt-1 tabular-nums">
             {planError ? (
-              <>计划统计暂不可用<span className="text-muted-foreground/70"> · 今天到期 {todayList.length} 项</span></>
+              <>计划统计暂不可用<span className="text-muted-foreground/70"> · 今天到期 {allToday.length} 项</span></>
             ) : planStats ? (
               <>今天 {planStats.planned} · 完成 <span className="text-primary">{planStats.done}</span> · 剩余 {planStats.unfinished}
+                {planStats.unfinished !== allToday.length && <span> · 待做 {allToday.length}</span>}
                 {planStats.moved > 0 && <span className="text-muted-foreground/80"> · 已改期 {planStats.moved}</span>}
               </>
             ) : (
               <>计划统计加载中…</>
             )}
-            {overdue.length > 0 && <span className="text-destructive"> · 逾期 {overdue.length}</span>}
+            {overdueCount > 0 && <span className="text-destructive"> · 逾期 {overdueCount}</span>}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -202,42 +218,52 @@ export default function TodayTasks() {
         </div>
       </div>
 
-      {/* 跨日期筛选：焦点 / 进行中。激活时覆盖页签内容，点页签或「清除筛选」回原视图 */}
-      <div className="flex flex-wrap items-center gap-1.5 mb-2">
-        <button type="button" aria-pressed={filter === 'focus'} onClick={() => setFilter(filter === 'focus' ? null : 'focus')}
-          className={cn('flex items-center gap-1 text-xs px-3 py-1.5 rounded-full border transition-colors',
-            filter === 'focus' ? 'border-amber-400 bg-amber-400/15 text-amber-700 dark:text-amber-300 font-medium' : 'border-border text-muted-foreground hover:text-foreground')}>
-          <Star className={cn('size-3', filter === 'focus' && 'fill-current')} strokeWidth={1.7} />焦点 {focusList.length}
-        </button>
-        <button type="button" aria-pressed={filter === 'doing'} onClick={() => setFilter(filter === 'doing' ? null : 'doing')}
-          className={cn('text-xs px-3 py-1.5 rounded-full border transition-colors',
-            filter === 'doing' ? 'border-primary bg-primary/10 text-primary font-medium' : 'border-border text-muted-foreground hover:text-foreground')}>
-          进行中 {doingList.length}
-        </button>
-        {filter && <button type="button" onClick={() => setFilter(null)} className="text-xs text-muted-foreground hover:text-foreground underline-offset-2 hover:underline">清除筛选</button>}
-      </div>
-
-      {/* 分段控件（v1.35）：44px 触控高，带计数；三等分不折行（320px 下字号降到 12px） */}
-      <div role="tablist" aria-label="计划范围" className="grid grid-cols-3 gap-1 rounded-xl bg-muted/60 p-1 mb-3">
+      {planStats && !planError && planStats.planned > 0 && (
+        <div className="h-1 mb-1 sm:mb-3 rounded-full bg-primary/15 overflow-hidden" role="progressbar" aria-label="今日计划完成率"
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={planStats.rate ?? 0}>
+          <div className="h-full bg-primary rounded-full motion-safe:transition-[width]" style={{ width: (planStats.rate ?? 0) + '%' }} />
+        </div>
+      )}
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_17rem]">
+      <div className="min-w-0">
+      <div role="tablist" aria-label="计划范围" className="flex items-center justify-between sm:justify-start sm:gap-6 mb-2 sm:mb-3 border-b border-border">
         {TABS.map(t => (
           <button key={t.key} role="tab" aria-selected={!filter && tab === t.key} title={t.hint}
             onClick={() => setTab(t.key)}
-            className={cn('h-11 rounded-lg text-xs sm:text-sm font-medium transition-colors',
-              tab === t.key ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground')}>
-            {t.label} {counts[t.key]}
+            className={cn('min-h-11 border-b-2 text-xs sm:text-sm sm:px-5 transition-colors',
+              !filter && tab === t.key ? 'border-primary text-foreground font-semibold' : 'border-transparent text-foreground/70 hover:text-foreground')}>
+            {t.label} <span className="ml-0.5 font-numeric">{counts[t.key]}</span>
           </button>
         ))}
       </div>
-
-      {/* 标签筛选 + 标题搜索：作用于三个分段 */}
-      <div className="flex flex-wrap items-center gap-1.5 mb-3">
-        {['全部', ...allTags].map(tg => (
-          <button key={tg} onClick={() => setTag(tg === '全部' ? null : tg)}
-            className={cn('text-xs px-3 py-1.5 rounded-full border transition-colors', (tag ?? '全部') === tg ? 'border-primary bg-primary/10 text-primary font-medium' : 'border-border text-muted-foreground hover:text-foreground')}>{tg}</button>
-        ))}
-        <Input value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索标题…" className="h-8 w-40 text-xs ml-auto" />
+      {tab === 'tomorrow' && !filter && <div className="mb-3 xl:hidden">
+        <WeekPicker mobile days={days} selected={selected} onSelect={selectDay} />
+      </div>}
+      <QuickTask today={today} initial={initialDate} onSaved={showCreated} />
+      <div className="flex flex-wrap gap-1 items-center my-1 sm:my-2 text-xs">
+        <button type="button" aria-pressed={filter === 'focus'} onClick={() => setFilter(filter === 'focus' ? null : 'focus')}
+          className={cn('flex items-center gap-1.5 px-2 py-2 rounded-lg hover:bg-muted', filter === 'focus' && 'bg-accent/30 font-semibold')}>
+          <Star className="size-3.5 text-priority fill-accent" />焦点 {focusList.length}
+        </button>
+        <button type="button" aria-pressed={filter === 'doing'} onClick={() => setFilter(filter === 'doing' ? null : 'doing')}
+          className={cn('flex items-center gap-1.5 px-2 py-2 rounded-lg hover:bg-muted', filter === 'doing' && 'bg-primary/15 font-semibold')}>
+          <CirclePlay className="size-3.5 text-primary" />进行中 {doingList.length}
+        </button>
+        <button type="button" aria-expanded={searchOpen} onClick={() => { if (searchOpen) { setQuery(''); setTag(null) } setSearchOpen(!searchOpen) }}
+          className={cn('ml-auto inline-flex gap-1.5 items-center rounded-lg py-2 px-2 hover:bg-muted', filtering && 'bg-primary/15 font-semibold')}>
+          {filtering ? <ListFilter className="size-3.5" /> : <Search className="size-3.5" />}搜索筛选
+        </button>
       </div>
-
+      {(searchOpen || filtering) && <div className="mb-3 space-y-2">
+        <div className="flex items-center gap-1">
+          <Input type="search" autoFocus value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索标题、备注、标签或清单" aria-label="搜索任务" className="bg-card h-10" />
+          <button className="p-2" aria-label="清空并收起搜索" onClick={() => { setQuery(''); setTag(null); setSearchOpen(false) }}><X className="size-4" /></button>
+        </div>
+        {allTags.length > 0 && <div className="flex flex-wrap gap-1.5">{allTags.map(tg => (
+          <button key={tg} aria-pressed={tag === tg} onClick={() => setTag(tag === tg ? null : tg)}
+            className={cn('break-all text-xs px-3 py-1.5 rounded-full border', tag === tg ? 'border-primary bg-primary/10' : 'border-border bg-card')}>{tg}</button>
+        ))}</div>}
+      </div>}
       {isLoading ? (
         <div className="space-y-2"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div>
       ) : isError ? (
@@ -246,7 +272,7 @@ export default function TodayTasks() {
         <div className="space-y-4">
           <div className="flex items-center justify-between rounded-xl border border-border bg-muted/40 px-3 py-2">
             <span className="text-xs font-medium">筛选：{filter === 'focus' ? '焦点' : '进行中'} · {crossSource.length} 项</span>
-            <button type="button" onClick={() => setFilter(null)} className="text-xs text-primary hover:underline">返回{tab === 'today' ? '今天' : '原页签'}</button>
+            <button type="button" onClick={() => setFilter(null)} className="text-xs text-primary hover:underline">清除筛选</button>
           </div>
           {crossSource.length === 0 ? (
             <EmptyState icon="🔎" title={filtering ? '没有匹配的任务' : filter === 'focus' ? '还没有焦点任务' : '还没有进行中的任务'}
@@ -261,7 +287,7 @@ export default function TodayTasks() {
           ))}
         </div>
       ) : tab === 'today' ? (
-        todayList.length === 0 && doneToday.length === 0 && overdue.length === 0 && todayCount === 0 ? (
+        todayList.length === 0 && doneToday.length === 0 && overdue.length === 0 && (filtering || todayCount === 0) ? (
           <EmptyState icon="✓" title={filtering ? '没有匹配的任务' : '今天没有安排'}
             desc={filtering ? '换个标签或关键词试试' : '从明天移一条过来，或点右上角新建'} />
         ) : (
@@ -280,7 +306,7 @@ export default function TodayTasks() {
                 {recent.length > 0 && (
                   <div className="space-y-1.5">
                     {recent.map(t => (
-                      <TaskItem key={t.id} task={t} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
+                      <TaskItem key={t.id} task={t} busy={pending.has(t.id)} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
                     ))}
                   </div>
                 )}
@@ -295,7 +321,7 @@ export default function TodayTasks() {
                     </summary>
                     <div className="px-3 pb-3 space-y-1.5">
                       {old.map(t => (
-                        <TaskItem key={t.id} task={t} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
+                        <TaskItem key={t.id} task={t} busy={pending.has(t.id)} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
                       ))}
                       <Button
                         variant="outline" size="sm" className="w-full text-xs text-destructive border-destructive/30"
@@ -321,8 +347,8 @@ export default function TodayTasks() {
                   const t = todayById.get(id)
                   if (!t) return null
                   return (
-                    <TaskItem key={id} task={t}
-                      drag={{ id, handle: drag.handleProps(id) }}
+                    <TaskItem key={id} task={t} busy={pending.has(t.id)}
+                      drag={filtering ? undefined : { id, handle: drag.handleProps(id) }}
                       onToggle={() => toggle(t, { after: () => setDoneOpen(true) })}
                       onOpen={() => setActiveId(t.id)} />
                   )
@@ -344,7 +370,7 @@ export default function TodayTasks() {
                   </summary>
                   <div className="px-3 pb-3 space-y-1.5">
                     {doneToday.map(t => (
-                      <TaskItem key={t.id} task={t} done badge={doneKindLabel(t, planItems, today)} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
+                      <TaskItem key={t.id} task={t} busy={pending.has(t.id)} done badge={doneKindLabel(t, planItems, today)} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
                     ))}
                   </div>
                 </details>
@@ -354,7 +380,7 @@ export default function TodayTasks() {
         )
       ) : tab === 'tomorrow' ? (
         tomorrowList.length === 0 && nearList.length === 0 ? (
-          <EmptyState icon="🌤" title={filtering ? '没有匹配的任务' : '明天还是空的'}
+          <EmptyState icon="🌤" title={filtering ? '没有匹配的任务' : selected ? dayLabel(selected, today) + ' 还没有安排' : '未来七天还没有安排'}
             desc={filtering ? '换个标签或关键词试试' : '把今天没做完的移到明天，或新建一条'} />
         ) : (
           <div className="space-y-4">
@@ -389,33 +415,7 @@ export default function TodayTasks() {
               <section>
                 <h2 className="text-xs font-medium text-muted-foreground mb-1.5">将来 · {someday.length} 项</h2>
                 <div className="space-y-1.5">
-                  {someday.map(t => (
-                    <div key={t.id} className="flex items-center gap-2 bg-card border border-border rounded-xl px-3.5 py-2">
-                      <span className="flex-1 min-w-0 text-sm truncate">{t.title}</span>
-                      {t.tags.length > 0 && <span className="shrink-0 text-[10px] text-muted-foreground">{t.tags.join(' / ')}</span>}
-                      <button onClick={() => update.mutate({ id: t.id, patch: { status: 'todo', dueDate: today } }, { onSuccess: () => toast.success('已移到今天') })}
-                        title="移到今天" className="shrink-0 flex items-center gap-0.5 text-[10px] text-primary border border-primary/30 rounded-full px-2 py-1.5 hover:bg-primary/10 transition-colors">
-                        <CalendarClock className="size-3" />移到今天
-                      </button>
-                      {/* v1.24 G：⋯ 菜单——选日期（转正式待办 + 自选到期日）/ 编辑 / 删除（原 inline 编辑/删除收编） */}
-                      <DropdownMenu open={somedayMenuId === t.id} onOpenChange={o => { setSomedayMenuId(o ? t.id : null); if (o) setSomedayDate('') }}>
-                        <DropdownMenuTrigger aria-label="更多操作" className="shrink-0 p-1 text-muted-foreground/50 hover:text-foreground transition-colors">
-                          <MoreHorizontal className="size-4" />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-44">
-                          <div className="flex items-center gap-1.5 px-1.5 py-1">
-                            <input type="date" value={somedayDate} onChange={e => setSomedayDate(e.target.value)} aria-label="选择日期"
-                              className="h-7 flex-1 min-w-0 rounded-md border border-border bg-transparent px-1.5 text-xs" />
-                            <button type="button" onClick={() => moveSomedayTo(t, somedayDate)} disabled={!somedayDate}
-                              className="shrink-0 text-xs rounded-md border border-border px-2 py-1 hover:bg-muted disabled:opacity-40 transition-opacity">确定</button>
-                          </div>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem onClick={() => { setSomedayMenuId(null); setEditing(t); setDialogOpen(true) }}>编辑</DropdownMenuItem>
-                          <DropdownMenuItem variant="destructive" onClick={() => { setSomedayMenuId(null); void removeTask(t) }}>删除</DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  ))}
+                  {someday.map(renderRow)}
                 </div>
               </section>
             )}
@@ -428,8 +428,11 @@ export default function TodayTasks() {
           </div>
         )
       )}
-      <TaskDialog open={dialogOpen} onOpenChange={setDialogOpen} editing={editing} />
-      <EveningWrapUp open={wrapOpen} onOpenChange={setWrapOpen} tasks={todayList} stats={planStats} planError={planError} />
+      </div>
+      <WeekPicker days={days} selected={selected} onSelect={selectDay} />
+      </div>
+      <TaskDialog initialDate={initialDate} open={dialogOpen} onOpenChange={setDialogOpen} editing={editing} />
+      <EveningWrapUp open={wrapOpen} onOpenChange={setWrapOpen} tasks={allToday} stats={planStats} planError={planError} />
       {/* 操作面板：卡片上只剩 ⋯ 一个入口，改期/延期/搁置/清单/编辑/删除都在这里（v1.35 任务卡 v2） */}
       <TaskActionsSheet
         task={active}
@@ -443,6 +446,7 @@ export default function TodayTasks() {
         onShelve={() => { if (active) shelve(active) }}
         onEdit={() => { if (active) { setEditing(active); setDialogOpen(true) } }}
         onDelete={() => { if (active) void removeTask(active) }}
+        onSkipOnce={active?.repeat ? () => skipOnce(active) : undefined}
         onToggleDoing={() => { if (active) toggleDoing(active) }}
         onToggleFocus={() => { if (active) update.mutate({ id: active.id, patch: { focus: !active.focus } }) }}
         onChecklist={async items => { if (active) { await update.mutateAsync({ id: active.id, patch: { checklist: items } }) } }} />

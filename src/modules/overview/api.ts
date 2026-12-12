@@ -18,14 +18,18 @@ export function useTaskMutations() {
     update: useMutation({
       mutationFn: ({ id, patch }: { id: string; patch: Partial<Task> }) => repository.updateTask(id, patch),
       onMutate: async ({ id, patch }) => {
-        // 乐观更新：applyTaskPatch 镜像仓储层的 completedAt 派生规则——status 变 done 时立即带上完成时间，
-        // 否则 todayDone（要求 completedAt）当帧收容不了任务，出现"消失一下再进已完成区"的空帧（2026-08 反馈）
+        // 改期与完成待主写确认后才展示，避免物化尚未保存的计划。
+        if ('dueDate' in patch || 'status' in patch || 'completedAt' in patch) return
         await qc.cancelQueries({ queryKey: taskKeys.all })
         const prev = qc.getQueryData<Task[]>(taskKeys.all) ?? []
         qc.setQueryData<Task[]>(taskKeys.all, prev.map(t => t.id === id ? applyTaskPatch(t, patch) : t))
         return { prev }
       },
-      onError: (_e, _v, ctx) => ctx && qc.setQueryData(taskKeys.all, ctx.prev),
+      onError: (_e, { id }, ctx) => {
+        const old = ctx?.prev.find(t => t.id === id)
+        if (old) qc.setQueryData<Task[]>(taskKeys.all, rows => rows?.map(t => t.id === id ? old : t))
+        toast.error('任务未保存，请重试')
+      },
       onSettled: invalidate,
     }),
     remove: useMutation({
@@ -83,12 +87,12 @@ export function oldOverdue(tasks: Task[], today: string, windowDays = 7): Task[]
   const start = daysBefore(today, windowDays)
   return tasks.filter(t => t.status !== 'done' && t.dueDate !== null && t.dueDate < start)
 }
-/** 按标签 + 标题关键词过滤（tag=null 或 '全部' 不过滤；query trim 后空串不过滤；不区分大小写 contains），供今日/逾期/someday 三区块共用 */
+/** 按标签 + 标题、备注、清单和标签关键词过滤（tag=null 或 '全部' 不过滤；query trim 后空串不过滤；不区分大小写 contains），供今日/逾期/someday 三区块共用 */
 export function filterTasks(tasks: Task[], opts: { tag: string | null; query: string }): Task[] {
   const q = opts.query.trim().toLowerCase()
   return tasks.filter(t =>
     (!opts.tag || opts.tag === '全部' || t.tags.includes(opts.tag)) &&
-    (!q || t.title.toLowerCase().includes(q)))
+    (!q || [t.title, t.note, ...t.tags, ...(t.checklist ?? []).map(c => c.text)].some(value => value?.toLowerCase().includes(q))))
 }
 function daysBefore(dateStr: string, n: number): string {
   const d = new Date(`${dateStr}T00:00:00`)
