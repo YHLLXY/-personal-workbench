@@ -218,7 +218,7 @@ index.html
          ├─ ThemeProvider（读 wb-theme，toggle class="dark"）
          ├─ BrowserRouter → AuthProvider（本地/云端）
          ├─ Toaster
-         ├─ BootAnimation（时间 × 天气，约 3s，可点跳过；reduced-motion 跳过）
+         ├─ BootAnimation（时间 × 天气，约 1.93s，可点跳过；reduced-motion 跳过）
          └─ ErrorBoundary → Suspense → Routes
              └─ Guard（云端未登录 → /login）
                  └─ Shell（侧边栏 + 顶栏 + <main> + 底部 Tab + FAB + 浮层）
@@ -454,16 +454,13 @@ index.html
 - **触发**：进入首页、数据就绪后，若「今日待办非空或近期考试非空」且本会话没弹过（`sessionStorage: wb:daily-summary-shown`）→ 弹一次。
 - **内容**：左栏今日待办（进度条 + 未完成列表可勾选完成）、考试倒计时（前 3）；右栏最新版更新日志（3 条）+ 去整页。
 - **边界**：桌面 `sm:max-w-[820px]` 双栏，移动单列可纵向滚动；禁止横向滚动（`min-w-0` + `truncate` 必须保留）。
-- **优化注意**：弹窗内勾选直接 `update {status:'done'}`，**没有走 `completionPatch`**——对重复任务会终结整条序列（与提醒中心/待办页不一致，见 §8 P1）。
+- 汇总勾选与任务页、学习和提醒共用 useTaskActions，重复任务逐期推进。
 
 #### F-SHELL-10 启动动画
 
-- **文件**：`src/app/boot-animation.tsx`、`boot-scene.ts`、`boot-atmosphere*.ts(x)`、`boot-weather.ts`、`boot-animation.css`。
-- **行为**：按「时段（dawn/noon/dusk/night）× 天气」组合场景；天空渐变 → Canvas 双层氛围（星/云/雨/雪/雾）→ Meteocons 主角 → 远山 → 品牌；总时长约 3s（`BOOT_PLAY_MS`），点击任意处淡出 680ms；天气取 `/api/weather`，失败降级纯时间场景。
-- **重播**：冷启动必播；从后台恢复且隐藏 ≥5 分钟重播（`REPLAY_AFTER_HIDDEN_MS`）。
-- **跳过**：`prefers-reduced-motion` 或 `localStorage wb-boot-skip='1'`（E2E 用）。
-- **预览钩子**：`?boot=night&wx=rain`（仅调试，不影响正常用户）。
-- **优化注意**：每次冷启动 3s 是**感知成本**；如果优化，优先做「老用户可关」而不是删场景（用户明确喜欢这套视觉）。
+- 入口在 src/app/boot-animation.tsx。boot-riverfront.tsx 渲染山城、桥和江面，boot-atmosphere-canvas.tsx 负责日月星雨雪。四时段搭配十二种天气。
+- 首帧直接绘制，1650ms 后淡出 280ms。点击、Esc 可跳过，切回前台不重播。本机“设置 → 外观”可关，系统减弱动态直接跳过。
+- 与首页共用 src/lib/forecast.ts 的在途请求。同日半小时内可用缓存，失效且没有实况时只显示时段与地点。预览参数 ?boot=night&wx=rain。
 
 #### F-SHELL-11 PWA 安装
 
@@ -491,28 +488,26 @@ index.html
 - **文件**：`src/app/home.tsx`、`src/registry.ts`、`src/lib/bento.ts`、`src/index.css`。
 - **网格**：12 列，`grid-auto-flow: row`；每行跨度之和必须 = 12，否则行尾留洞（`tests/home-bento.test.ts` 守）。
 - **顺序**：天气卡固定第一（span 4），其余按 `desktopOrder`：热榜 1（span 8）→ 待办 2（4）→ 周趋势 3（4）→ 专注 4（4）→ 热力 5（4）→ 成长 6（4）→ 项目 7（4）→ 考试 8（4）→ 速记 9（4）→ 复盘 10（4）。
-- **整卡跳转**：`CARD_LINK` 只允许「内部不含链接」的卡（待办/趋势/考试/专注/热力/复盘/速记）。热榜、项目、成长卡内部有链接，**不能**整卡包 `<a>`（嵌套 a 会 hydration 报错）。
+- **整卡跳转**：`CARD_LINK` 只允许「内部不含链接」的卡（考试/专注/热力/复盘/速记）。热榜、项目、成长卡内部有链接，**不能**整卡包 `<a>`（嵌套 a 会 hydration 报错）。
 - **等高**：`.home-cell > * {height:100%}` 与 CardContent `flex:1` 让同一行等高；新增卡片若不自适应高度会露出空洞。
 - **入场**：每卡 `card-enter` + 40ms stagger；reduced-motion 关闭。
 
 #### F-OV-02 移动端首页
 
 - **文件**：`src/modules/overview/overview-home.tsx`（根自带 `md:hidden`）。
-- **顺序**：四格概览条 → 天气卡 → 今日焦点（最多 3）→ 今日待办（最多 5，可看全部）→ 最近考试倒计时 → 习惯热力（MiniHeatmap）→ 快捷入口（MobileHomeEntries）→ 本周趋势。
+- **顺序**：四格概览条 → 天气卡 → 跨日期焦点（最多展示 3 项）→ 今日任务（最多 5，可直接勾选）→ 最近考试倒计时 → 习惯热力（MiniHeatmap）→ 快捷入口（MobileHomeEntries）→ 本周趋势。
 - **注意**：今日口径只含 `isTodayScope` 且未完成；逾期由概览条「逾期 N 项」承接，不混入列表。
 
 #### F-OV-03 今日概览条（四格）
 
 - **文件**：`src/modules/overview/overview-summary.tsx`。
 - **四格**：今日待办 `done/total`（有逾期则副文案「逾期 N 项」，否则完成率）、今日专注分钟、今日打卡 `todayCount/activeHabits` + 连续天数、今日复盘「✓ 已写 / ○ 待写」。
-- **口径**：`isTodayScope`（今日到期 / 今日焦点 / doing）+ 历史逾期单独计数。桌面与移动共用。
+- 今日统计看当日计划快照，逾期另列，跨日焦点和进行中只作筛选。
 
-#### F-OV-04 本周趋势
+#### F-OV-04 七日计划兑现率
 
-- **文件**：`src/modules/overview/weekly-trend.tsx`、`weekly-trend-chart.tsx`、`src/lib/stats.ts`。
-- **数据**：近 7 天（含今天）完成任务数（按 `completedAt` 本地日期）与专注分钟（按 `startAt`）。
-- **图**：纯 SVG 手绘，柱=专注（左轴 max/0），折线=任务（独立缩放），桌面 hover / 移动点击出 tooltip，默认选中最后一天；`ResizeObserver` 自适应宽度。
-- **空态**：7 天都没有记录 → EmptyState。
+- weekly-trend.tsx、weekly-trend-chart.tsx、src/lib/stats.ts 统计近七日计划快照，按 planDate 分组，doneAt 有值计完成。专注按 startAt 本地日期。
+- 上排轮廓表示计划、填充表示完成，下排为专注分钟。鼠标、点击和左右键查看单日，可展开明细。没有计划记录时显示横线，查询失败保留另一项。卡内显式跳转任务页。
 
 #### F-OV-05 天气卡
 
@@ -546,29 +541,15 @@ index.html
 
 #### F-TASK-01 分区与计数
 
-- **文件**：`src/modules/overview/today-tasks.tsx`、`api.ts`。
-- **分区顺序**：已逾期（近 7 天，红框）→ 「更早过期」（`<details>` 折叠）→ 今日 → 已完成（默认展开，可折叠）→ 将来（`<details>`，空时不渲染）。
-- **口径**：
-  - `isTodayScope` = `dueDate===today` 或 `focus && focusDate===today` 或 `status==='doing'`。
-  - `todayTasks` = 未完成（`isDoneForToday` 为假）且（今日口径 或 已过期），排序 = 焦点 → doing → `sort` 降序。
-  - `todayDone` = 今天完成（`completedAt` 本地日期 = 今天），完成时间倒序。
-  - `recentOverdue` = 近 7 天逾期；`oldOverdue` = 更早。今日列表会剔除逾期，避免同一任务两处出现。
-- **头部**：今日 N 项 / 已完成 N / 逾期 N；「新建」按钮。
-- **优化注意**：`doing` + 逾期会同时命中 `todayTasks` 与 `recentOverdue`，靠 `todayList` 的过滤兜住；改口径时三处要一起改。
+- today-tasks.tsx 使用今天、明天及近期、以后三段。任务页与汇总按 todayTasks 排列，仅收今天到期且本日未完成项。焦点优先，同组内进行中优先，再按手动序排列。
+- 计划日统计保留改期行。当前待做与计划剩余不同时单列。逾期分近七天和更早。收尾始终整理全部今日余项。
+- task-planner.tsx 与 task-planning.ts 显示未来七天每日数量。?day=tomorrow&date=YYYY-MM-DD 选中单日，再点回整周。手机切到近期后出现。
 
-#### F-TASK-02 新建/编辑任务对话框
+#### F-TASK-02 快速添加与完整表单
 
-- **文件**：`src/modules/overview/task-dialog.tsx`。
-- **字段**：标题（Enter 提交）、备注（2 行，卡片上灰字最多 2 行）、优先级（高/中/低）、今日焦点（开关）、状态（待办/进行中/将来，带一行语义说明）、日期（将来时禁用）、重复、提醒时间、标签（逗号分隔）。
-- **状态语义（用户可见文案）**：
-  - 待办：有日期，到期进今日，过期进逾期。
-  - 进行中：不管日期天天留在今日顶部，直到改回待办或完成。
-  - 将来：无日期、不提醒，收在页尾收件箱。
-- **焦点规则**：只在「由关变开」时绑今天；编辑已有焦点任务保留原 `focusDate`；关闭写 null。
-- **标签解析**：`/[,，]/` split + trim + 去空。
-- **备注键**：有内容才挂 `note`；编辑时清空显式写 `null`（避免 undefined 在两端的语义分叉）。
-- **提交**：`isPending` 禁用；成功 toast「已添加/已保存」并关闭。
-- **⚠️ 已知缺陷**：编辑**已完成**任务时，`status` 回填为 `'todo'`（done 不在三态里），保存会把任务重新打开并清空 `completedAt`（§8 P1）。
+- 快录和全局捕获共用 parseQuickTask。句首独立的今天、明天、后天与 HH:mm，句尾 #标签，可按原文保存。将来收件箱保留原文。
+- task-dialog.tsx 和 task-form.tsx 支持日期、时间、标签、备注、优先级、星标、重复、状态。新建默认当前所选日期，以后默认待安排。编辑保留空日期，只有显式切状态才携带 status，已完成不允许改状态。
+- 将来需先取回，进行中不自动改日期。提交期间禁用，失败保留输入。
 
 #### F-TASK-03 重复任务
 
@@ -587,10 +568,10 @@ index.html
 #### F-TASK-04 任务卡
 
 - **文件**：`src/modules/overview/task-item.tsx`、`task-card.ts`。
-- **结构**：左侧 3px 状态轨（高=destructive/中=priority/低=无）→ 拖拽把手（仅今日区）→ 方形勾选（完成态悬停变 ↺）→ 焦点星 + 优先级圆点 + 标题（完整换行）+ 备注（最多 2 行）→ 元信息行（到期徽章/时间/重复/焦点/进行中/清单 x/y/标签/完成时刻）→ 操作簇（顺延/星标/展开清单/改期菜单/删除）。
+- **结构**：左侧 3px 状态轨（高=destructive/中=priority/低=无）→ 拖拽把手（仅今日区）→ 方形勾选（完成态悬停变 ↺）→ 焦点星 + 优先级圆点 + 标题（完整换行）+ 备注（最多 2 行）→ 元信息行（到期徽章/时间/重复/焦点/进行中/清单 x/y/标签/完成时刻）→ 更多操作面板。
 - **标识**：底色中性，紧急度靠轨道；焦点是金色边框 + 金星；完成态轨道保留但 40% 透明（颜色褪去而非消失）。
-- **清单**：行内展开，可勾选/删除/回车新增；编辑入口只在这里（对话框不做清单）；全部勾完不自动完成父任务。
-- **删除**：无二次确认（移动端长列表误触风险，见 §8 P2）。
+- **清单**：行内展示下一步，操作面板可勾选/删除/回车新增；编辑入口只在这里（对话框不做清单）；全部勾完不自动完成父任务。
+- **删除**：二次确认，保存成功后可在 6 秒内撤销。
 - **改期菜单**：今天/明天/后天/下周一/自选日期；重复任务多一项「跳过一次」。
 
 #### F-TASK-05 完成与撤销
@@ -603,15 +584,11 @@ index.html
 
 #### F-TASK-06 逾期治理
 
-- **近 7 天**：红框卡片 + 行内「顺延到今天」；区块右上「全部顺延到今天」（`window.confirm` + 批量 patch + 5 秒撤销，撤销按 id 还原原 dueDate）。
-- **更早**：折叠区，逐条可操作，另有「清理历史待办（全部标记完成）」（confirm + 批量 done + 撤销回 todo）。
-- **注意**：批量操作是 N 个独立 mutation，不是事务；中途失败会部分成功（toast 只报总数）。
+- 近七天可顺延，更早任务可展开清理。批量操作逐条执行，仅成功项提供撤销。主写失败不记账，撤销按本次完成日定位。
 
 #### F-TASK-07 将来收件箱
 
-- **入口**：`status==='someday'`，全站唯一可见处是今日待办页尾折叠区。
-- **操作**：移到今天（status todo + dueDate 今天）、⋯ 菜单（选日期转正式待办 / 编辑 / 删除）。
-- **注意**：将来任务不设日期、不提醒；切回待办会恢复切走前的日期（`savedDate`）。
+- 以后或跨日焦点中均可以查看，需先取回并安排日期。无日期待办和进行中放在待安排。
 
 #### F-TASK-08 拖拽排序
 
@@ -622,13 +599,11 @@ index.html
 
 #### F-TASK-09 筛选
 
-- **标签 chips**：全部 + 所有任务去重标签；作用域是今日/逾期/将来三个区块（同时过滤）。
-- **搜索**：标题不区分大小写 contains；与标签 AND；无结果显示「没有匹配的任务」。
-- **注意**：筛选状态在页面内，切走即失；标签来源于全部任务（含已完成/将来）。
+- 通过搜索筛选展开标签和搜索框。标签与关键词取交集，匹配标题、备注、标签、清单。焦点与进行中可跨日查看，保留原页签。搜索期间不拖动。
 
 #### F-TASK-10 今日概览弹窗里的待办操作
 
-- 见 F-SHELL-09；**它不走 completionPatch**，是重复任务一致性的缺口。
+- 同 F-SHELL-09，使用 completionPatch，普通完成和重复推进统一执行。
 
 ### 4.4 学习与科研（F-STUDY）
 
@@ -1222,7 +1197,7 @@ index.html
 | 骨架→内容 | 140ms 淡入 | `.fade-rise` |
 | 勾选完成 | 180ms 一次放大 | `.check-pop` |
 | 任务重排/跨区 | FLIP | `lib/flip.ts`，reduced-motion 直接落位 |
-| 启动动画 | ~3s | 可跳过；reduced-motion 整段跳过 |
+| 启动动画 | 1.93s | 可跳过；reduced-motion 整段跳过 |
 
 > 统一缓动 `--ease-out-soft`；不要新增 300ms+ 的 UI 动效，也不要用带回弹的曲线。
 
@@ -1399,7 +1374,7 @@ index.html
 | ISSUE-24 | 提醒只支持准点 | 没有「提前 5/15/60 分钟」；可在 TaskRepeat/Reminder 增加 offset 节点，但要同步生成/存活/文案 |
 | ISSUE-25 | 重复任务没有结束条件 | 没有「共 N 次 / 到某日停止」；长序列只能手动删 |
 | ISSUE-26 | 天气城市写死重庆 | 城市/坐标进设置；`api/weather` 需支持 query 参数（当前常量） |
-| ISSUE-27 | 启动动画每次冷启动 3s | 老用户可能烦；建议「设置里可关」或 7 天内只播一次（保留首次惊艳） |
+| ISSUE-27 | 启动等待过长（已处理） | v1.39 缩短至约两秒，可关 |
 | ISSUE-28 | 番茄钟跨结束结算 | 关闭页面期间结束只在下一次打开结算；>12h 丢记录；可考虑 SW/Notification 提醒 |
 | ISSUE-29 | 考试「0 天后」文案 | 当天应显示「今天」；ExamCard/daysLabel 统一 |
 | ISSUE-30 | 快速捕获「全部打卡」对多目标习惯只 +1 | 文案改为「+1 次」或循环到 target |
@@ -1409,7 +1384,7 @@ index.html
 | ISSUE-34 | 通知配置不进备份 | 密钥类，按设计排除；恢复后需重填（文档已说明） |
 | ISSUE-35 | 项目列表 fallback 快照硬编码在 api/projects.ts | 知识库变化后快照会旧；需要时更新 `FALLBACK_PROJECTS` 与 `public/projects-status.json` |
 | ISSUE-36 | 设置页/关于的版本信息依赖 CHANGELOG | 正常；但改 changelog 必须同步 package.json，否则 tag 与显示不一致 |
-| ISSUE-37 | SW 更新只在页面加载时检查 | 已安装 PWA 从后台恢复（隐藏 ≥5 分钟）只重播启动动画、不检查更新；修法见 `docs/plans/FIX_PLAN_SW_UPDATE_ON_RESUME.md` |
+| ISSUE-37 | SW 更新只在页面加载时检查 | 已安装 PWA 从后台恢复不再重播启动动画，更新检查另行跟进；修法见 `docs/plans/FIX_PLAN_SW_UPDATE_ON_RESUME.md` |
 | ISSUE-38 | 无全局数据搜索/筛选（跨模块） | 与 ISSUE-04 同源；可先做命令面板搜索 |
 | ISSUE-39 | 无周/月统计页 | 目前只有 7 天趋势与本周回顾；可加「统计」页（专注/完成/习惯/复盘） |
 | ISSUE-40 | 无提醒偏好（免打扰时段/每日汇总） | 可在服务端 sendDue 前过滤；要注意时区与「补发」语义 |
@@ -1536,7 +1511,7 @@ index.html
 | `wb-theme` | localStorage | light/dark/system | 回浅色 |
 | `wb:profile` | localStorage | 本地模式昵称/头像色 | 回默认 |
 | `wb-onboarded` | localStorage | 首次引导已完成 | 再弹一次 |
-| `wb-boot-skip` | localStorage | '1' 跳过启动动画（E2E） | 恢复播放 |
+| `wb-boot-skip` | localStorage | '1' 跳过启动动画（本机设置和 E2E） | 恢复播放 |
 | `wb:pomodoro-settings` | localStorage | focusMinutes | 回 25 |
 | `wb:pomodoro-state` | localStorage | 计时状态+主题 | 计时重置 |
 | `wb:hot-cache-v2` | localStorage | 热榜缓存（30 分钟） | 重新抓取 |
@@ -1574,10 +1549,10 @@ index.html
 
 | 术语 | 含义 |
 |---|---|
-| 今日口径 / `isTodayScope` | 今日到期 或 今日焦点 或 doing；不含历史逾期 |
-| doing（进行中） | 「正在推进、要天天看到」；不管日期都进今日区（逾期时会被逾期区收走） |
-| someday（将来） | 无日期收件箱；不提醒；只在今日页尾出现 |
-| 今日焦点 | `focus=true` 且 `focusDate=今天`；最多 3 个（UI 建议，未强制） |
+| 今日口径 / `isTodayScope` | 仅本地今日到期，不含历史逾期 |
+| doing（进行中） | 跨日期筛选，只有今天到期的任务进入今日区 |
+| someday（将来） | 无日期收件箱，不提醒，在以后或焦点中可取回 |
+| 焦点 | 全局星标，独立于日期。手机首页最多展示 3 个 |
 | 投影（projection） | 提醒行 = 引用对象的派生视图；`effectiveRows` 是唯一实现 |
 | 通道记账 | `sent_channels` 按 webpush/serverchan/telegram 分别记成功；全成功才写 sent_at |
 | 补发窗口 | 新建提醒已过期 ≤12h 仍补发，文案带「（补发）」 |
