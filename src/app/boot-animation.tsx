@@ -1,188 +1,79 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import {
-  BOOT_PLAY_MS, BOOT_SEGMENTS, BOOT_WEATHERS, EXTRA_ELEMENTS, HERO_ENTER_DELAY_S, HERO_FLOAT_S, REPLAY_AFTER_HIDDEN_MS,
-  SEGMENT_PALETTES, WEATHER_MOOD, heroOpacity, timeSegmentOf,
-  type BootSegment,
-} from './boot-scene'
-import { resolveBootWeather } from './boot-weather'
-import { weatherIconUrl } from '@/lib/weather-icons'
-import { LIGHT_BY_SEGMENT } from './boot-atmosphere'
+import { useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { greeting } from '@/lib/greeting'
+import { BOOT_PLAY_MS, BOOT_FADE_MS, BOOT_SEGMENTS, BOOT_WEATHERS, SEGMENT_PALETTES, WEATHER_MOOD, timeSegmentOf, type BootSegment } from './boot-scene'
+import { BOOT_SKIP_KEY, readBootWeather, resolveBootWeather } from './boot-weather'
 import BootAtmosphere from './boot-atmosphere-canvas'
-import type { WeatherKind } from '@/lib/weather'
-import { cn } from '@/lib/utils'
+import { Riverfront } from './boot-riverfront'
+import { WEATHER_LABELS } from '@/lib/weather'
 import './boot-animation.css'
 
-/** 伴飞元素记号 → 实际图标（partly 按场景昼夜取变体；其余用通用图标，夜间靠滤镜压暗） */
-function extraIconUrl(icon: string, isDay: boolean): string {
-  if (icon === 'partly') return weatherIconUrl('partly', isDay)
-  if (icon === 'rain') return weatherIconUrl('rain', true)
-  if (icon === 'drizzle') return weatherIconUrl('drizzle', true)
-  if (icon === 'snow') return weatherIconUrl('snow', true)
-  if (icon === 'sleet') return weatherIconUrl('sleet', true)
-  if (icon === 'thunder') return weatherIconUrl('thunder', true)
-  return weatherIconUrl('overcast', true) // cloudy
+function shouldSkip() {
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return true
+  try { return localStorage.getItem(BOOT_SKIP_KEY) === '1' } catch { return false }
 }
 
-/** E2E 测试钩子：设为 '1' 时整段跳过（不然每个用例都多等 3 秒） */
-const E2E_SKIP_KEY = 'wb-boot-skip'
-
-function shouldSkip(): boolean {
-  try {
-    if (localStorage.getItem(E2E_SKIP_KEY) === '1') return true
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  } catch { return false }
-}
-
-/**
- * 启动进场动画（时间 × 天气驱动）。
- * 分层编排：天空先亮 → 环境氛围层（Canvas 双层景深）→ Meteocons 主角天气图标入场 → 远山 → 品牌。
- * 播放策略：每次冷启动播放；从后台恢复时，隐藏 ≥5 分钟才视为「重新打开」重播。
- * 点击任意处跳过（含天气未就绪的垫场天空）；系统减弱动态时整段跳过。
- * 天气来自 /api/weather（重庆），失败自动降级为纯时间场景。
- */
 export default function BootAnimation() {
-  const [disabled] = useState(shouldSkip)
-  const [weather, setWeather] = useState<WeatherKind | null>(null)
-  const [playing, setPlaying] = useState(true)
+  const [playing, setPlaying] = useState(() => !shouldSkip())
+  const end = useCallback(() => setPlaying(false), [])
+  return playing ? <Scene onEnd={end} /> : null
+}
+
+const greetings: Record<BootSegment, string> = { dawn: '早上好', noon: '日安', dusk: '下午好', night: '晚上好' }
+
+function Scene({ onEnd }: { onEnd: () => void }) {
+  const [now] = useState(() => new Date())
+  const [weather, setWeather] = useState(readBootWeather)
   const [exiting, setExiting] = useState(false)
-  const [runId, setRunId] = useState(0)
-  const hiddenAt = useRef(0)
-  // 预览钩子：?boot=dusk&wx=rain 强制指定时段与天气（调观感/截图用，不影响正常用户）
-  const wxOverride = useMemo(() => {
-    const wx = new URLSearchParams(window.location.search).get('wx')
-    return (BOOT_WEATHERS as readonly string[]).includes(wx ?? '') ? (wx as WeatherKind) : null
-  }, [])
-  // 垫场时段：天气未就绪（≤600ms）先渲染该时段纯天空，避免先露出应用再突然切动画
-  const seg = useMemo(() => {
-    const q = new URLSearchParams(window.location.search)
-    const boot = q.get('boot')
-    return (BOOT_SEGMENTS as readonly string[]).includes(boot ?? '') ? (boot as BootSegment) : timeSegmentOf(new Date())
-  }, [])
+  const query = new URLSearchParams(window.location.search)
+  const seg = BOOT_SEGMENTS.find(s => s === query.get('boot')) ?? timeSegmentOf(now)
+  const preview = BOOT_WEATHERS.find(w => w === query.get('wx'))
+  const kind = preview ?? weather?.kind
+  const p = SEGMENT_PALETTES[seg]
+  const mood = kind && WEATHER_MOOD[kind]
 
   useEffect(() => {
-    if (disabled) return
-    let on = true
-    resolveBootWeather().then(kind => { if (on) setWeather(wxOverride ?? kind) })
-    return () => { on = false }
-  }, [disabled, wxOverride])
-
-  // 淡出开始（播完或点击跳过）→ 0.65s 过渡结束后卸载；点击跳过因此真正提前离场
-  const onDone = useCallback(() => setPlaying(false), [])
-  useEffect(() => {
-    if (!exiting) return
-    const t = setTimeout(onDone, 680)
-    return () => clearTimeout(t)
-  }, [exiting, onDone])
-
-  useEffect(() => {
-    if (disabled) return
-    const onVis = () => {
-      if (document.visibilityState === 'hidden') {
-        hiddenAt.current = Date.now()
-      } else if (hiddenAt.current > 0 && Date.now() - hiddenAt.current >= REPLAY_AFTER_HIDDEN_MS) {
-        hiddenAt.current = 0
-        setRunId(n => n + 1) // key 变化 → 场景重挂载 → 重新取时刻与播放
-        setExiting(false)
-        setPlaying(true)
+    let active = true
+    if (!preview) void resolveBootWeather().then(w => { if (active && w) setWeather(w) })
+    // 从首帧计时，慢网不能把开场拖长。返回前台直接继续上次操作。
+    const leave = setTimeout(() => setExiting(true), BOOT_PLAY_MS)
+    const finish = setTimeout(onEnd, BOOT_PLAY_MS + BOOT_FADE_MS)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ' || e.key === 'Tab') {
+        e.preventDefault()
+        e.stopPropagation()
+        onEnd()
       }
     }
-    document.addEventListener('visibilitychange', onVis)
-    return () => document.removeEventListener('visibilitychange', onVis)
-  }, [disabled])
-
-  const onSkip = useCallback(() => setExiting(true), [])
-  if (disabled || !playing) return null
-
-  if (!weather) {
-    return <div className={cn('boot', exiting && 'exiting')} style={skyVars(seg)} onPointerDown={onSkip} aria-hidden />
-  }
-  return <BootScene key={runId} seg={seg} weather={weather} exiting={exiting} onSkip={onSkip} />
-}
-
-function skyVars(seg: BootSegment): CSSProperties {
-  const p = SEGMENT_PALETTES[seg]
-  return { '--sky1': p.sky[0], '--sky2': p.sky[1], '--sky3': p.sky[2], '--sky4': p.sky[3] } as CSSProperties
-}
-
-function BootScene({ seg, weather, exiting, onSkip }: { seg: BootSegment; weather: WeatherKind; exiting: boolean; onSkip: () => void }) {
-  const p = SEGMENT_PALETTES[seg]
-  const mood = WEATHER_MOOD[weather]
-  const isDay = seg !== 'night'
-  // 统一光源：主角/伴飞的投影方向由时段光源决定，不再一律朝正下方（原来与太阳位置矛盾）
-  const light = LIGHT_BY_SEGMENT[seg]
-
-  useEffect(() => {
-    const t = setTimeout(onSkip, BOOT_PLAY_MS)
-    return () => clearTimeout(t)
-  }, [onSkip])
+    const onHide = () => { if (document.hidden) onEnd() }
+    window.addEventListener('keydown', onKey, true)
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      active = false
+      clearTimeout(leave)
+      clearTimeout(finish)
+      window.removeEventListener('keydown', onKey, true)
+      document.removeEventListener('visibilitychange', onHide)
+    }
+  }, [onEnd, preview])
 
   const vars = {
-    ...skyVars(seg),
-    '--tint': mood.tint,
-    '--hill-far': p.hillFar, '--hill-near': p.hillNear,
-    '--hero-opacity': heroOpacity(weather),
-    '--hero-shadow-dx': `${light.shadowDx}px`,
-    '--hero-shadow-dy': `${light.shadowDy}px`,
-    '--cloud-shadow-dx': `${Math.round(light.shadowDx * 0.6)}px`,
-    '--cloud-shadow-dy': `${Math.round(light.shadowDy * 0.6)}px`,
-    ['--hero-enter-delay' as string]: `${HERO_ENTER_DELAY_S}s`,
-    ['--hero-float-dur' as string]: `${HERO_FLOAT_S}s`,
+    '--sky1': p.sky[0], '--sky2': p.sky[1], '--sky3': p.sky[2], '--sky4': p.sky[3],
+    '--far': p.hillFar, '--near': p.hillNear, '--tint': mood?.tint ?? 'transparent',
+    '--cloud': 0.12 + (mood?.dim ?? 0) * 0.7,
+    '--fade': BOOT_FADE_MS + 'ms',
   } as CSSProperties
-
-  const isClear = weather === 'clear' || weather === 'mostly-clear'
-
   return (
-    <div className={cn('boot', exiting && 'exiting')} style={vars} role="presentation" onPointerDown={onSkip}>
-      {/* 镜头层：整场做极缓的推镜（1.05 → 1），给静态构图一点呼吸感 */}
-      <div className="boot-camera">
-        {/* 环境氛围层：双层 Canvas（远景在主角之下 / 近景在主角之上） */}
-        <BootAtmosphere weather={weather} seg={seg} paused={exiting} />
-
-        {seg === 'dawn' && <div className="boot-lighten" />}
-        {/* 晴天的太阳 / 夜晚的月亮由 Canvas 程序化绘制（drawCelestial in boot-atmosphere-canvas.tsx）。
-            此处不再使用 Meteocons 卡通天体：其「渐变圆盘 + 8 条硬边射线 + 6s 匀速自转」
-            在 46vmin 的全屏氛围里过于抢戏，且高饱和 #F8AF18 与冷调天空撞色。
-            素材本身保留——天气卡的小图标场景仍需要射线带来的辨识度。 */}
-
-        {/* 主角：Meteocons 动画图标（自身带雨滴/雪花/闪电/光芒 SMIL 动画） */}
-        {!isClear && (
-          <div className={cn('boot-hero', seg === 'dusk' && 'is-dusk')}>
-            <img src={weatherIconUrl(weather, isDay)} alt="" draggable={false} />
-          </div>
-        )}
-
-        {/* 伴飞云层：视差深度（不同大小/透明度/速度反向漂移） */}
-        <div className="boot-extras" aria-hidden>
-          {EXTRA_ELEMENTS[weather].map((e, i) => (
-            <img
-              key={i}
-              src={extraIconUrl(e.icon, isDay)}
-              alt=""
-              className="boot-extra"
-              draggable={false}
-              style={{
-                left: `${e.left}%`, top: `${e.top}%`, width: `${e.size}vmin`,
-                opacity: e.opacity * heroOpacity(weather),
-                animationDuration: `${e.drift}s`,
-                animationDelay: `${-i * 2.3}s`,
-                filter: isDay ? undefined : 'brightness(0.6)',
-              }}
-            />
-          ))}
-        </div>
-
-        <div className="boot-hill is-far" />
-        <div className="boot-hill is-near" />
-        <div className="boot-tint" />
-        <div className="boot-vignette" />
+    <div className={'boot boot-' + seg + (exiting ? ' exiting' : '')} style={vars} onClick={onEnd}>
+      <div className="boot-sky" />
+      <BootAtmosphere weather={kind ?? 'partly'} seg={seg} paused={false} />
+      <div className="boot-cirrus" aria-hidden />
+      <Riverfront />
+      <div className="boot-copy">
+        <div className="boot-date">{now.getMonth() + 1} 月 {now.getDate()} 日　星期{'日一二三四五六'[now.getDay()]}</div>
+        <div className="boot-greeting">{query.has('boot') ? greetings[seg] : greeting(now)}</div>
+        <div className="boot-place">重庆{kind && <>　{WEATHER_LABELS[kind]}{!preview && weather?.temperature != null && ' ' + weather.temperature + '°'}</>}</div>
       </div>
-
-      {/* 品牌与提示放在镜头层之外，保证文字始终清晰 */}
-      <div className="boot-brand" style={{ color: p.title }}>
-        <img src="/icon.svg" alt="" width={52} height={52} />
-        <h1>个人工作台</h1>
-      </div>
-      <div className="boot-skip">点击任意处跳过</div>
+      <button type="button" className="boot-skip">跳过</button>
     </div>
   )
 }

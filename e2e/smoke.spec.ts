@@ -6,7 +6,7 @@ import { test, expect, type Page } from '@playwright/test'
 const BASE_URL = process.env.E2E_BASE_URL ?? (process.env.E2E_PORT ? `http://localhost:${process.env.E2E_PORT}` : 'http://localhost:5173')
 
 // 每个用例独立上下文 → 新手引导弹层每次都会出现并拦截点击，加载前直接标记已完成；
-// 启动动画同理打跳过钩子（wb-boot-skip），否则每个用例都要多等 3 秒；
+// 启动动画同理打跳过钩子（wb-boot-skip），否则每个用例都要多等约 2 秒；
 // /api/* 一律拦断（502）——动画/天气卡自带降级链，E2E 不依赖外网、不受上游抖动影响
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/**', route => route.fulfill({ status: 502, body: '{}' }))
@@ -174,7 +174,7 @@ test('启动动画：不操作则播放结束自动淡出卸载', async ({ brows
   await p.addInitScript(() => localStorage.setItem('wb-onboarded', '1'))
   await p.goto('/tasks')
   await expect(p.locator('.boot')).toBeVisible()
-  await expect(p.locator('.boot')).toHaveCount(0, { timeout: 5000 }) // 2.6s 播放 + 0.65s 淡出 + 余量
+  await expect(p.locator('.boot')).toHaveCount(0, { timeout: 5000 }) // 1.65s 播放 + 0.28s 淡出 + 测试环境余量
   await ctx.close()
 })
 

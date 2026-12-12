@@ -1,3 +1,4 @@
+import { fetchForecast } from '@/lib/forecast'
 import { useQuery } from '@tanstack/react-query'
 import { parseAir, parseWeather, WEATHER_KINDS, type WeatherNow } from '@/lib/weather'
 
@@ -8,11 +9,11 @@ import { parseAir, parseWeather, WEATHER_KINDS, type WeatherNow } from '@/lib/we
  */
 async function fetchWeather(): Promise<WeatherNow | null> {
   const [w, a] = await Promise.allSettled([
-    fetch('/api/weather', { signal: AbortSignal.timeout(4000) }),
+    fetchForecast(),
     fetch('/api/air-quality', { signal: AbortSignal.timeout(4000) }),
   ])
-  if (w.status !== 'fulfilled' || !w.value.ok) throw new Error('weather fetch failed')
-  const raw = await w.value.json()
+  if (w.status !== 'fulfilled') throw new Error('weather fetch failed')
+  const raw = w.value
   const air = a.status === 'fulfilled' && a.value.ok ? parseAir(await a.value.json()) : null
   return parseWeather(raw, air)
 }

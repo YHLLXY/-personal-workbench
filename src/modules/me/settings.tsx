@@ -20,6 +20,7 @@ import { useFocusSessions } from '@/modules/study/api'
 import { useHabitStats } from '@/modules/health/api'
 import { useReviews } from '@/modules/review/api'
 import { useNotes, usePapers } from '@/modules/news/api'
+import { BOOT_SKIP_KEY } from '@/app/boot-weather'
 import { useTheme, type Theme } from '@/app/theme'
 import { CHANGELOG } from '@/app/changelog'
 import { promptInstall, usePwaInstall } from '@/lib/pwa-install'
@@ -57,7 +58,7 @@ function ProfileHero() {
   const [editOpen, setEditOpen] = useState(false)
   const initial = ((user?.nickname || user?.email || '我')[0] ?? '我').toUpperCase()
   const rate = taskCompletionRate(tasks ?? [])
-  const weekMinutes = buildWeeklyTrend(tasks ?? [], sessions ?? [], todayStr()).reduce((sum, d) => sum + d.minutes, 0)
+  const weekMinutes = buildWeeklyTrend([], sessions ?? [], todayStr()).reduce((sum, d) => sum + d.minutes, 0)
   const milestone = streakMilestone(stats?.streak ?? 0)
 
   return (
@@ -187,6 +188,9 @@ function StatsGrid() {
 /** 外观：主题三态（顶栏按钮只做明暗互换，「跟随系统」从这里进） */
 function AppearanceSection() {
   const { theme, setTheme } = useTheme()
+  const [animate, setAnimate] = useState(() => {
+    try { return localStorage.getItem(BOOT_SKIP_KEY) !== '1' } catch { return true }
+  })
   const options: Array<[Theme, string]> = [['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']]
   return (
     <section>
@@ -203,6 +207,17 @@ function AppearanceSection() {
           ))}
         </div>
       </div>
+      <label className="mt-2 flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 cursor-pointer">
+        <span className="flex-1 text-sm">启动时播放山城天气动画
+          <span className="block text-xs text-foreground/70 mt-1">仅本机生效，系统开启减弱动态时自动跳过</span>
+        </span>
+        <input type="checkbox" className="size-5 accent-primary" checked={animate} onChange={() => {
+          try {
+            localStorage.setItem(BOOT_SKIP_KEY, animate ? '1' : '0')
+            setAnimate(!animate)
+          } catch { toast.error('无法保存本机设置') }
+        }} />
+      </label>
     </section>
   )
 }

@@ -30,12 +30,12 @@ function drawDrops(ctx: CanvasRenderingContext2D, drops: Drop[], tilt: number, h
     const group = drops.filter(d => depthTier(d.depth) === tier)
     if (!group.length) continue
     ctx.strokeStyle = `${RAIN_COLOR[tier]}${0.22 + tier * 0.2})`
-    ctx.lineWidth = 0.9 + tier * 0.75
+    ctx.lineWidth = 0.65 + tier * 0.33
     ctx.beginPath()
     for (const d of group) {
       // 匀速下落 + 斜向位移；越界回绕（用取模保证长时间播放也不漂）
       const y = ((d.y + d.speed * t) % (h + 160)) - 80
-      const len = d.len
+      const len = d.len * 0.72
       const x = d.x + dx * d.speed * t
       ctx.moveTo(x, y)
       ctx.lineTo(x + dx * len, y + len)

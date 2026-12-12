@@ -1,43 +1,30 @@
-import { parseWeather, type WeatherKind } from '@/lib/weather'
+import { WEATHER_KINDS, mapWmoKind, type WeatherKind } from '@/lib/weather'
+import { fetchForecast } from '@/lib/forecast'
 
 const CACHE_KEY = 'wb-boot-weather'
-const CACHE_TTL_MS = 24 * 3600_000
-/** 开场等待上限：超过则先用本地缓存/晴天开播，请求留在后台刷新缓存供下次启动用 */
-export const BOOT_WEATHER_WAIT_MS = 600
+export const BOOT_SKIP_KEY = 'wb-boot-skip'
+export interface BootWeather { kind: WeatherKind; temperature: number | null; ts: number }
 
-function readCache(): WeatherKind | null {
+export function readBootWeather(): BootWeather | null {
   try {
-    const j = JSON.parse(localStorage.getItem(CACHE_KEY) ?? '') as { kind?: string; ts?: number }
-    if (j && typeof j.kind === 'string' && typeof j.ts === 'number' && Date.now() - j.ts < CACHE_TTL_MS) {
-      return j.kind as WeatherKind
-    }
-  } catch { /* 隐私模式/坏 JSON：忽略 */ }
-  return null
+    const data = JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null')
+    if (!data || !WEATHER_KINDS.includes(data.kind) || !Number.isFinite(data.ts)) return null
+    const age = Date.now() - data.ts
+    if (age < 0 || age > 30 * 60_000 || new Date(data.ts).toDateString() !== new Date().toDateString()) return null
+    return { kind: data.kind, temperature: Number.isFinite(data.temperature) ? data.temperature : null, ts: data.ts }
+  } catch { return null }
 }
 
-function writeCache(kind: WeatherKind): void {
-  try { localStorage.setItem(CACHE_KEY, JSON.stringify({ kind, ts: Date.now() })) } catch { /* 忽略 */ }
-}
-
-/** 拉 /api/weather（生产=同域薄代理；dev=vite proxy 直连 Open-Meteo），返回原始 JSON */
-async function fetchRaw(): Promise<unknown> {
-  const r = await fetch('/api/weather', { signal: AbortSignal.timeout(2500) })
-  if (!r.ok) throw new Error(`weather ${r.status}`)
-  return r.json()
-}
-
-const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
-
-/** 启动动画天气解析：竞速 600ms → 本地缓存 → 晴天兜底，永不为 null、永不抛错 */
-export async function resolveBootWeather(): Promise<WeatherKind> {
-  const cached = readCache()
-  const fetching = fetchRaw()
-    .then(raw => {
-      const w = parseWeather(raw as Parameters<typeof parseWeather>[0])
-      if (w) writeCache(w.kind)
-      return w?.kind ?? null
-    })
-    .catch(() => null)
-  const ready = await Promise.race([fetching, sleep(BOOT_WEATHER_WAIT_MS).then(() => null)])
-  return ready ?? cached ?? 'clear'
+/** 先画时间景观，请求与首页共享。无法识别实况时不标为晴天。 */
+export async function resolveBootWeather(): Promise<BootWeather | null> {
+  try {
+    const { current } = await fetchForecast()
+    const code = current?.weather_code
+    if (typeof code !== 'number' || !Number.isInteger(code) || code < 0 || code > 99 ||
+      (code !== 0 && mapWmoKind(code) === 'clear')) return null
+    const temp = current?.temperature_2m
+    const data = { kind: mapWmoKind(code), temperature: typeof temp === 'number' && Number.isFinite(temp) ? Math.round(temp) : null, ts: Date.now() }
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify(data)) } catch { /* 禁用存储也能看实况 */ }
+    return data
+  } catch { return null }
 }

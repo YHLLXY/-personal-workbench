@@ -1,126 +1,59 @@
-/* ============================================================
-   启动进场动画（时间 × 天气驱动）
-   场景 = 天空渐变（按时段）+ 环境氛围层（Canvas 双层景深）+ Meteocons 主角图标 + 远山 + 品牌。
-   颜色来自组件注入的 CSS 变量（src/app/boot-scene.ts 调色板），调观感改调色板表。
-   投影方向来自 src/app/boot-atmosphere.ts 的光源表，不再写死朝正下方。
-
-   图层 z 序（.boot-camera 内）：
-     天空(根背景) 1 晨光 2 远景氛围 Canvas/柔光 3 主角·伴飞
-     5 远山 6 染色·暗角 7 近景氛围 Canvas
-   品牌与跳过提示在 .boot-camera 外（z 9），不随镜头缩放，保证文字清晰。
-   ============================================================ */
-
 .boot {
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  overflow: hidden;
-  user-select: none;
-  cursor: pointer;
-  background: linear-gradient(180deg, var(--sky1) 0%, var(--sky2) 38%, var(--sky3) 68%, var(--sky4) 100%);
-  transition: opacity 0.65s ease;
+  position:fixed; inset:0; z-index:9999; overflow:hidden; isolation:isolate;
+  color:white; cursor:pointer; user-select:none;
+  background:linear-gradient(to bottom, var(--sky1),var(--sky2) 37%,var(--sky3) 56%,var(--sky4) 78%);
+  transition:opacity var(--fade) ease-out;
 }
-.boot.exiting { opacity: 0; pointer-events: none; }
-
-/* ---------- 镜头层：整场极缓推镜，给静态构图呼吸感 ---------- */
-.boot-camera {
-  position: absolute;
-  inset: 0;
-  transform-origin: 50% 45%;
-  animation: boot-camera 3.2s cubic-bezier(0.16, 0.84, 0.28, 1) both;
+.boot.exiting { opacity:0 }
+.boot-sky,.boot-cirrus,.boot-atmo { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
+.boot-sky { background:linear-gradient(#0b20363d, transparent 54%),var(--tint); transition:background-color .4s }
+.boot-atmo-back { z-index:1 }
+.boot-atmo-front { z-index:5; opacity:.75 }
+.boot-cirrus {
+  z-index:2; left:-10%; width:120%; opacity:var(--cloud); transform:skewY(-4deg);
+  background:
+    radial-gradient(ellipse 49% 4% at 12% 35%,#ffefdfb0,transparent),
+    radial-gradient(ellipse 35% 1% at 13% 38%,#ffefdfab,transparent),
+    radial-gradient(ellipse 60% 5% at 88% 39%,#ffefdfda,transparent),
+    radial-gradient(ellipse 46% 3% at 60% 42%,#ffefdfd0,transparent),
+    radial-gradient(ellipse 54% 8% at 75% 14%,#e7f3ff61,transparent);
+  animation:boot-drift 8s linear both;
 }
-
-/* ---------- 环境氛围层：双层 Canvas ---------- */
-.boot-atmo { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.boot-atmo-back { z-index: 2; }   /* 星空 / 流星 / 高空雾 / 远景降水 —— 在主角之下 */
-.boot-atmo-front { z-index: 7; }  /* 近景降水 / 低空雾 / 闪电 —— 在主角之上 */
-
-/* ---------- 主角：Meteocons 动画天气图标 ---------- */
-.boot-hero {
-  position: absolute;
-  left: 50%; top: 21%;
-  width: min(280px, 42vmin);
-  z-index: 3;
-  transform: translate(-50%, 0);
-  opacity: var(--hero-opacity, 1);
-  /* 投影方向跟随光源（--hero-shadow-dx/dy 由 boot-atmosphere.ts 的光源表给出） */
-  filter: drop-shadow(var(--hero-shadow-dx, 0px) var(--hero-shadow-dy, 18px) 38px rgb(8 14 30 / 0.28));
-  animation:
-    boot-hero-enter 1.1s cubic-bezier(0.22, 0.8, 0.36, 1) var(--hero-enter-delay, 0.15s) both,
-    boot-hero-float var(--hero-float-dur, 4.2s) ease-in-out calc(var(--hero-enter-delay, 0.15s) + 1.1s) infinite;
+.boot-river {
+  position:absolute; bottom:0; left:50%; z-index:3;
+  width:max(100%,115dvh); height:min(76dvh,max(50.3125dvh,43.75vw));
+  transform-origin:center 80%;
+  animation:boot-settle 2.2s cubic-bezier(.15,.65,.28,1) both;
 }
-.boot-hero.is-dusk { left: 32%; top: 30%; width: min(250px, 38vmin); }
-.boot-hero img { display: block; width: 100%; height: auto; pointer-events: none; }
-
-/* ---------- 晴天专属天体 ----------
-   太阳 / 月亮改由 Canvas 程序化绘制（boot-atmosphere-canvas.tsx 的 drawCelestial），
-   此处不再有 DOM 天体与条纹光晕。
-   原 .boot-halo 用 repeating-conic-gradient 以 26s 转动，与卡通太阳的 6s 自转
-   在同一区域形成两个速率不同的旋转，是「扎眼」的成因之一，随卡通天体一并移除。 */
-
-/* ---------- 伴飞云层（视差深度） ---------- */
-.boot-extras { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
-.boot-extra {
-  position: absolute;
-  filter: drop-shadow(var(--cloud-shadow-dx, 0px) var(--cloud-shadow-dy, 12px) 26px rgb(8 14 30 / 0.18));
-  animation: boot-extra-drift ease-in-out infinite alternate;
+.river-lights { opacity:.72 }
+.boot-noon .river-lights { opacity:.22 }
+.river-glint { animation:boot-glint 1.15s ease-in-out infinite alternate }
+.river-boat { animation:boot-crossing 8s linear both }
+.boot-copy {
+  position:absolute; z-index:6; width:100%; top:22%; transform:translateY(-50%); text-align:center;
+  text-shadow:0 1px 12px #071b3440; animation:boot-copy .48s ease-out both;
 }
-
-/* ---------- 远山（山城剪影） ---------- */
-.boot-hill { position: absolute; left: -4%; right: -4%; bottom: 0; z-index: 5; }
-.boot-hill.is-far {
-  height: 26%;
-  background: var(--hill-far);
-  /* 大气透视：远山轻微虚化并透出天空色，弱化「几何色块贴在渐变上」的拼贴感 */
-  opacity: 0.9;
-  filter: blur(1px);
-  clip-path: polygon(0 62%, 12% 30%, 26% 55%, 38% 22%, 52% 58%, 66% 34%, 80% 60%, 92% 40%, 100% 55%, 100% 100%, 0 100%);
-}
-.boot-hill.is-near {
-  height: 17%;
-  background: var(--hill-near);
-  clip-path: polygon(0 55%, 18% 25%, 34% 62%, 55% 18%, 74% 58%, 90% 30%, 100% 48%, 100% 100%, 0 100%);
-}
-
-/* ---------- 天气氛围层 ---------- */
-.boot-tint { position: absolute; inset: 0; z-index: 6; background: var(--tint, transparent); animation: boot-fade-in 1.4s ease 0.3s both; }
-.boot-vignette { position: absolute; inset: 0; z-index: 6; background: radial-gradient(120% 90% at 50% 42%, transparent 55%, rgb(10 14 26 / 0.22) 100%); }
-
-/* 晨光：黎明场景整体由暗转亮 */
-.boot-lighten { position: absolute; inset: 0; z-index: 1; background: #101a38; opacity: 0.55; animation: boot-lighten 2.6s ease-out both; }
-
-/* ---------- 品牌与提示 ---------- */
-.boot-brand {
-  position: absolute; left: 0; right: 0; top: 64%;
-  display: flex; flex-direction: column; align-items: center; gap: 14px;
-  z-index: 9;
-  animation: boot-fade-up 0.9s cubic-bezier(0.2, 0.7, 0.3, 1) 0.55s both;
-}
-.boot-brand img { border-radius: 14px; filter: drop-shadow(0 6px 20px rgb(0 0 0 / 0.3)); }
-.boot-brand h1 {
-  margin: 0; font-size: 22px; font-weight: 600;
-  letter-spacing: 0.35em; margin-left: 0.35em; /* 视觉居中补偿 */
-  text-shadow: 0 2px 18px rgb(0 0 0 / 0.35);
+.boot-date,.boot-place { font-size:clamp(14px,1.2vw,18px); font-weight:500; letter-spacing:.06em }
+.boot-greeting {
+  margin:.24em 0 .32em; font:600 clamp(36px,5.6vmin,68px)/1.3 "Songti SC","STZhongsong","SimSun",serif;
+  letter-spacing:.1em; text-indent:.1em;
 }
 .boot-skip {
-  position: absolute; left: 0; right: 0;
-  bottom: max(18px, env(safe-area-inset-bottom));
-  z-index: 9; text-align: center;
-  font-size: 11px; letter-spacing: 0.08em;
-  color: rgb(255 255 255 / 0.55);
-  animation: boot-fade-up 0.6s ease 1.3s both;
+  position:absolute; z-index:7; right:1rem; bottom:max(14px,env(safe-area-inset-bottom));
+  min-height:44px; padding:0 16px; font-size:13px; color:#fff; text-shadow:0 1px 4px #132231;
 }
-
-/* ---------- 系统减弱动态：动画全部收敛（组件层已整段跳过，此为兜底） ---------- */
-@media (prefers-reduced-motion: reduce) {
-  .boot, .boot * { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+.boot-skip:focus-visible { outline:2px solid white; border-radius:12px }
+@media (max-aspect-ratio:3/4) {
+  .boot-copy { top:28% }
+  .boot-river { width:130dvh; height:56.875dvh }
 }
-
-/* ---------- keyframes ---------- */
-@keyframes boot-hero-enter { from { opacity: 0; transform: translate(-50%, 46px) scale(0.92); } to { opacity: var(--hero-opacity, 1); transform: translate(-50%, 0) scale(1); } }
-@keyframes boot-hero-float { 0%, 100% { transform: translate(-50%, 0); } 50% { transform: translate(-50%, -9px); } }
-@keyframes boot-extra-drift { from { transform: translateX(-2.6vw); } to { transform: translateX(2.6vw); } }
-@keyframes boot-camera { from { transform: scale(1.05) translateY(0.8%); } to { transform: scale(1) translateY(0); } }
-@keyframes boot-lighten { from { opacity: 0.55; } to { opacity: 0; } }
-@keyframes boot-fade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes boot-fade-up { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+@media (max-height:490px) {
+  .boot-copy { top:23% }
+  .boot-greeting { font-size:26px; margin:.12em 0 }
+}
+@keyframes boot-settle { from { transform:translateX(-50%) scale(1.045) } to { transform:translateX(-50%) } }
+@keyframes boot-drift { from { translate:-2% 0 } to { translate:3% 0 } }
+@keyframes boot-crossing { to { transform:translateX(156px) } }
+@keyframes boot-glint { to { opacity:.25; translate:2px 2px } }
+@keyframes boot-copy { from { opacity:0; translate:0 8px } }
+@media (prefers-reduced-motion:reduce) { .boot { display:none } }

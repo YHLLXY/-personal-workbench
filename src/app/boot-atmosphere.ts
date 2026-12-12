@@ -2,7 +2,7 @@
  * 启动动画的「环境氛围层」数据配置（纯函数层，零 DOM 依赖）。
  *
  * 与 boot-scene.ts 的分工：
- * - boot-scene.ts  → 天空调色板、天气染色、伴飞元素配置（图标层）
+ * - boot-scene.ts  → 天空调色板与天气染色
  * - 本文件        → 光源、雨雪雾星闪电等环境粒子的生成与参数（Canvas 层）
  *
  * 设计由来：原实现用 DOM 节点做粒子（雨 46 / 雪 34 / 星 64 个 div），密度与帧率直接冲突，
@@ -26,9 +26,9 @@ export interface LightSource {
 
 /** 日间太阳在 left 5% / top 5%（.boot-big-sun），夜间月亮在 right 9% / top 8%（.boot-big-moon） */
 export const LIGHT_BY_SEGMENT: Record<BootSegment, LightSource> = {
-  dawn: { x: 14, y: 66, shadowDx: 14, shadowDy: 22, glow: 'rgba(255, 196, 148, 0.34)' },
-  noon: { x: 12, y: 10, shadowDx: 16, shadowDy: 20, glow: 'rgba(255, 248, 214, 0.4)' },
-  dusk: { x: 26, y: 68, shadowDx: 12, shadowDy: 24, glow: 'rgba(255, 150, 92, 0.32)' },
+  dawn: { x: 23, y: 39, shadowDx: 14, shadowDy: 22, glow: 'rgba(255, 196, 148, 0.34)' },
+  noon: { x: 20, y: 19, shadowDx: 16, shadowDy: 20, glow: 'rgba(255, 248, 214, 0.4)' },
+  dusk: { x: 26, y: 41, shadowDx: 12, shadowDy: 24, glow: 'rgba(255, 150, 92, 0.32)' },
   night: { x: 80, y: 15, shadowDx: -12, shadowDy: 22, glow: 'rgba(190, 214, 255, 0.3)' },
 }
 
