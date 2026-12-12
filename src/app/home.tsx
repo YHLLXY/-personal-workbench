@@ -21,7 +21,6 @@ import DailySummary from './daily-summary'
  *  以上三张一律不整卡跳转，靠卡片内的显式入口（v1.26 修复：home-projects / home-growth 曾在此表中，
  *  控制台实测报 "In HTML, <a> cannot be a descendant of <a>"）。 */
 const CARD_LINK: Record<string, string> = {
-  'home-trend': '/tasks',
   'home-exams': '/study',
   'home-focus': '/pomodoro',
   'home-heatmap': '/health',

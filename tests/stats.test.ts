@@ -6,8 +6,8 @@ const mkTask = (over: Partial<Task>): Task => ({ id: 'x', title: 't', focus: fal
 
 describe('stats', () => {
   it('taskCompletionRate：完成/总数/百分比', () => {
-    const tasks = [mkTask({ status: 'done' }), mkTask({ status: 'done' }), mkTask({ status: 'todo' })]
-    expect(taskCompletionRate(tasks)).toEqual({ done: 2, total: 3, rate: 67 })
+    const tasks = [mkTask({ status: 'done' }), mkTask({ status: 'todo' }), mkTask({ status: 'todo' })]
+    expect(taskCompletionRate(tasks)).toEqual({ done: 1, total: 3, rate: 33 })
     expect(taskCompletionRate([])).toEqual({ done: 0, total: 0, rate: 0 })
   })
 
@@ -34,25 +34,29 @@ describe('stats', () => {
   })
 
   it('buildWeeklyTrend：近 7 天（含今天）任务完成数与专注分钟，今天标"今"', () => {
-    const tasks = [
-      mkTask({ status: 'done', completedAt: '2026-08-05T08:00:00.000Z' }), // 今天
-      mkTask({ status: 'done', completedAt: '2026-08-03T08:00:00.000Z' }), // 2 天前
-      mkTask({ status: 'done', completedAt: '2026-08-03T09:00:00.000Z' }),
+    const base = { title: '复习', goalId: null, amount: null, movedTo: null, createdAt: '', doneAt: '2026-08-05T08:00:00.000Z' }
+    const items = [
+      { ...base, taskId: 'a', planDate: '2026-08-05' },
+      { ...base, taskId: 'b', planDate: '2026-08-03' },
+      { ...base, taskId: 'c', planDate: '2026-08-03' },
+      { ...base, taskId: 'd', planDate: '2026-08-03', doneAt: null, movedTo: '2026-08-08' },
     ]
     const sessions: FocusSession[] = [
       { id: 'a', startAt: '2026-08-05T09:00:00.000Z', minutes: 25, note: null },
       { id: 'b', startAt: '2026-08-04T09:00:00.000Z', minutes: 50, note: null },
     ]
-    const days = buildWeeklyTrend(tasks, sessions, '2026-08-05')
+    const days = buildWeeklyTrend(items, sessions, '2026-08-05')
     expect(days).toHaveLength(7)
     expect(days[6].date).toBe('2026-08-05')
     expect(days[6].label).toBe('今')
-    expect(days[6].tasks).toBe(1)
+    expect(days[6].done).toBe(1)
     expect(days[6].minutes).toBe(25)
     const day3 = days.find(d => d.date === '2026-08-03')
-    expect(day3?.tasks).toBe(2)
+    expect(day3?.done).toBe(2)
+    expect(day3?.planned).toBe(3)
+    expect(days[0].planned).toBe(0)
     const day4 = days.find(d => d.date === '2026-08-04')
     expect(day4?.minutes).toBe(50)
-    expect(days.every(d => d.tasks >= 0 && d.minutes >= 0)).toBe(true)
+    expect(days.every(d => d.done >= 0 && d.minutes >= 0)).toBe(true)
   })
 })
