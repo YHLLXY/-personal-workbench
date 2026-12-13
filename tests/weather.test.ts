@@ -40,13 +40,13 @@ describe('mapWmoKind（WMO 天气码 → 12 类）', () => {
     expect(mapWmoKind(95)).toBe('thunder')
     expect(mapWmoKind(99)).toBe('thunder')
   })
-  it('缺失/非法/未知码一律晴天（宁要晴天，不要报错）', () => {
-    expect(mapWmoKind(null)).toBe('clear')
-    expect(mapWmoKind(undefined)).toBe('clear')
-    expect(mapWmoKind(Number.NaN)).toBe('clear')
-    expect(mapWmoKind(-5)).toBe('clear')
-    expect(mapWmoKind(68)).toBe('clear')
-    expect(mapWmoKind(4.6)).toBe('clear') // WMO 无码 4
+  it('缺失/非法/未知码保留未知', () => {
+    expect(mapWmoKind(null)).toBeNull()
+    expect(mapWmoKind(undefined)).toBeNull()
+    expect(mapWmoKind(Number.NaN)).toBeNull()
+    expect(mapWmoKind(-5)).toBeNull()
+    expect(mapWmoKind(68)).toBeNull()
+    expect(mapWmoKind(4.6)).toBeNull() // WMO 无码 4
   })
   it('12 类齐全且中文标签齐备（防漏映射导致 UI 空白）', () => {
     for (const k of WEATHER_KINDS) expect(WEATHER_LABELS[k]).toBeTruthy()
@@ -84,10 +84,10 @@ describe('parseWeather（Open-Meteo 原始响应归一化）', () => {
     expect(parseWeather({})).toBeNull()
     expect(parseWeather({ daily: { time: ['2026-08-30'] } })).toBeNull()
   })
-  it('daily 字段级缺失容错（码缺省按晴天、温度缺省 null）', () => {
+  it('daily 字段级缺失容错（码缺省未知、温度缺省 null）', () => {
     const w = parseWeather({ current: { weather_code: 2 }, daily: { time: ['2026-08-30', '2026-08-31'], weather_code: [2] } })
     expect(w!.daily[0].kind).toBe('partly')
-    expect(w!.daily[1].kind).toBe('clear')
+    expect(w!.daily[1].kind).toBeNull()
     expect(w!.daily[1].max).toBeNull()
   })
 })
@@ -110,26 +110,26 @@ describe('weatherIconName（天气 → Meteocons 图标名）', () => {
   })
 })
 
-describe('sliceHourly（逐小时切片：从当前小时起 24 个整点）', () => {
+describe('sliceHourly（逐小时切片：从下一整点起 24 个整点）', () => {
   const hours = (startH: number, count: number) =>
-    Array.from({ length: count }, (_, i) => `2026-08-30T${String((startH + i) % 24).padStart(2, '0')}:00`)
+    Array.from({ length: count }, (_, i) => `2026-08-${30+Math.floor((startH+i)/24)}T${String((startH + i) % 24).padStart(2, '0')}:00`)
   const raw = {
     time: hours(0, 48),
     weather_code: hours(0, 48).map((_, i) => (i % 2 === 0 ? 0 : 3)),
     temperature_2m: hours(0, 48).map((_, i) => 20 + (i % 10) * 0.6),
     precipitation_probability: hours(0, 48).map((_, i) => (i % 3 === 0 ? 40 : 0)),
   }
-  it('从当前小时起切 24 个（含当前小时）', () => {
-    const out = sliceHourly(raw, new Date(2026, 7, 30, 15, 30))
+  it('从下一整点起切 24 个（按重庆时间）', () => {
+    const out = sliceHourly(raw, new Date('2026-08-30T07:30:00Z'))
     expect(out).toHaveLength(24)
-    expect(out[0].time).toBe('2026-08-30T15:00')
-    expect(out[0].hourLabel).toBe('15')
-    expect(out[23].hourLabel).toBe('14') // 次日 14 时（wrap 后仍正确切片）
+    expect(out[0].time).toBe('2026-08-30T16:00')
+    expect(out[0].hourLabel).toBe('16')
+    expect(out[23].hourLabel).toBe('15') // 次日 15 时（wrap 后仍正确切片）
   })
-  it('找不到当前小时（脏数据）从头切片不炸', () => {
-    const out = sliceHourly({ time: ['bad'], weather_code: [1] }, new Date(2026, 7, 30, 15, 0))
-    expect(out).toHaveLength(1)
-    expect(out[0].kind).toBe('mostly-clear')
+  it('脏数据和过期数据不回卷', () => {
+    const out = sliceHourly({ time: ['bad'], weather_code: [1] }, new Date('2026-08-30T07:30:00Z'))
+    expect(out).toHaveLength(0)
+    expect(sliceHourly(raw,new Date('2027-01-01'))).toHaveLength(0)
   })
   it('空 hourly 返回空数组', () => {
     expect(sliceHourly(undefined)).toEqual([])
@@ -204,6 +204,7 @@ describe('sunProgress（v1.26 日出日落滑条）', () => {
     expect(r).not.toBeNull()
     expect(r!.inDay).toBe(true)
     expect(r!.t).toBeCloseTo(0.5, 5)
+    expect(sunProgress(SR.slice(0,16), SS.slice(0,16), (sr+ss)/2)).toEqual(r)
   })
 
   it('日出前：t 钳制到 0、inDay=false（太阳停在左端，不越界）', () => {

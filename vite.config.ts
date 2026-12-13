@@ -6,6 +6,8 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
+  // 浏览器只得到开关，未启用时不发起探测；服务端仍独立校验登录人和配置。
+  define: { 'import.meta.env.TASK_AI_ENABLED': JSON.stringify(process.env.TASK_AI_ENABLED === 'true') },
   plugins: [
     react(),
     tailwindcss(),    VitePWA({
@@ -54,7 +56,7 @@ export default defineConfig({
       '/api/weather': {
         target: 'https://api.open-meteo.com',
         changeOrigin: true,
-        rewrite: () => '/v1/forecast?latitude=29.563&longitude=106.5516&current=weather_code,temperature_2m,relative_humidity_2m,apparent_temperature,is_day,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&forecast_days=8&timezone=Asia%2FShanghai',
+        rewrite: () => '/v1/forecast?latitude=29.563&longitude=106.5516&current=weather_code,temperature_2m,relative_humidity_2m,apparent_temperature,is_day,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation_probability,precipitation,wind_gusts_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&forecast_days=8&timezone=Asia%2FShanghai',
       },
       '/api/air-quality': {
         target: 'https://air-quality-api.open-meteo.com',

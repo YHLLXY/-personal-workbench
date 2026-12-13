@@ -61,7 +61,7 @@ test('320px 深色，搜索不会缩小今日收尾范围，撤销改期找回�
 })
 
 test('启动立即画江景，显示接口实况，Esc 跳过，设置可关闭', async ({ page }) => {
-  await page.route('**/api/weather', route => route.fulfill({ json: { current: { weather_code: 61, temperature_2m: 12.7 } } }))
+  await page.route('**/api/weather', route => route.fulfill({ json: { current: { time: new Date(Date.now()+8*3600000).toISOString().slice(0,16), weather_code: 61, temperature_2m: 12.7 } } }))
   await page.goto('/tasks')
   await expect(page.locator('.boot-river')).toBeVisible()
   await expect(page.locator('.boot-place')).toContainText('小雨 13°')

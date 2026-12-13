@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronRight, Download, HardDrive, History, KeyRound, LogOut, Palette, Smartphone, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -20,6 +20,8 @@ import { useFocusSessions } from '@/modules/study/api'
 import { useHabitStats } from '@/modules/health/api'
 import { useReviews } from '@/modules/review/api'
 import { useNotes, usePapers } from '@/modules/news/api'
+import { Scene } from '@/app/boot-animation'
+import { BOOT_SECONDS_KEY, durations, readBootDuration } from '@/app/boot-scene'
 import { BOOT_SKIP_KEY } from '@/app/boot-weather'
 import { useTheme, type Theme } from '@/app/theme'
 import { CHANGELOG } from '@/app/changelog'
@@ -41,6 +43,7 @@ export function SettingsPage() {
         <StatsGrid />
       </section>
       <AppearanceSection />
+      <TaskDemoSection />
       <NotificationSection />
       <DataSection />
       <AccountSection />
@@ -186,8 +189,23 @@ function StatsGrid() {
 }
 
 /** 外观：主题三态（顶栏按钮只做明暗互换，「跟随系统」从这里进） */
+const TaskDemo = lazy(()=>import('../overview/task-demo'))
+function TaskDemoSection() {
+  const [open, setOpen] = useState(false)
+  return <section>
+    <h2 className="mb-2 text-sm font-semibold">每日待办</h2>
+    <button onClick={()=>setOpen(true)} className="flex items-center w-full text-left gap-3 rounded-2xl border bg-card px-4 py-3 hover:border-primary/60">
+      <span className="flex-1 text-sm">体验 AI 整理示例<span className="block mt-1 text-xs text-foreground/75">试着调整优先级和子任务。仅使用示例，不发送或保存内容。</span></span>
+      <ChevronRight className="size-4"/>
+    </button>
+    {open && <Suspense fallback={<span role="status">打开示例…</span>}><TaskDemo close={()=>setOpen(false)}/></Suspense>}
+  </section>
+}
+
 function AppearanceSection() {
   const { theme, setTheme } = useTheme()
+  const [duration, setDuration] = useState(readBootDuration)
+  const [demo, setDemo] = useState(false)
   const [animate, setAnimate] = useState(() => {
     try { return localStorage.getItem(BOOT_SKIP_KEY) !== '1' } catch { return true }
   })
@@ -196,12 +214,12 @@ function AppearanceSection() {
     <section>
       <h2 className="mb-2 text-sm font-semibold">外观</h2>
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card px-4 py-3">
-        <Palette className="size-4 shrink-0 text-primary" strokeWidth={1.7} />
+        <Palette className="size-4 shrink-0 text-primary-ink" strokeWidth={1.7} />
         <span className="text-sm">主题</span>
         <div className="ml-auto flex gap-1.5">
           {options.map(([v, label]) => (
             <button key={v} onClick={() => setTheme(v)} aria-pressed={theme === v}
-              className={cn('text-xs px-3 py-1.5 rounded-full border transition-colors', theme === v ? 'border-primary bg-primary/10 text-primary font-medium' : 'border-border text-muted-foreground hover:text-foreground')}>
+              className={cn('text-xs px-3 py-1.5 rounded-full border transition-colors', theme === v ? 'border-primary bg-primary/10 text-primary-ink font-medium' : 'border-border text-muted-foreground hover:text-foreground')}>
               {label}
             </button>
           ))}
@@ -218,6 +236,19 @@ function AppearanceSection() {
           } catch { toast.error('无法保存本机设置') }
         }} />
       </label>
+      <div className="mt-2 flex flex-wrap gap-2 items-center justify-between rounded-2xl border bg-card px-4 py-3">
+        <span className="text-sm">开场时长</span>
+        <div role="group" aria-label="开场时长" className="flex rounded-xl bg-muted p-1">
+          {durations.map(seconds => <button key={seconds} type="button" aria-pressed={seconds === duration}
+            className="h-11 min-w-11 rounded-lg px-2 text-sm transition-colors aria-pressed:bg-card aria-pressed:shadow-sm aria-pressed:font-medium"
+            onClick={() => {
+              try { localStorage.setItem(BOOT_SECONDS_KEY, String(seconds)); setDuration(seconds) }
+              catch { toast.error('无法保存本机设置') }
+            }}>{seconds} 秒</button>)}
+        </div>
+        <button type="button" className="text-sm h-11 underline underline-offset-4" onClick={() => setDemo(true)}>预览一次</button>
+      </div>
+      {demo && <Scene demo seconds={duration} onEnd={() => setDemo(false)} />}
     </section>
   )
 }
@@ -272,7 +303,7 @@ function DataSection() {
       <h2 className="mb-2 text-sm font-semibold">数据管理</h2>
       <div className="divide-y divide-border rounded-2xl border border-border bg-card">
         <div className="flex items-center gap-3 px-4 py-3">
-          <Download className="size-4 shrink-0 text-primary" strokeWidth={1.7} />
+          <Download className="size-4 shrink-0 text-primary-ink" strokeWidth={1.7} />
           <div className="min-w-0 flex-1">
             <div className="text-sm">导出备份</div>
             <p className="mt-0.5 text-xs text-muted-foreground">
@@ -283,7 +314,7 @@ function DataSection() {
           <Button size="sm" variant="outline" onClick={handleExport}>导出</Button>
         </div>
         <div className="flex items-center gap-3 px-4 py-3">
-          <Upload className="size-4 shrink-0 text-primary" strokeWidth={1.7} />
+          <Upload className="size-4 shrink-0 text-primary-ink" strokeWidth={1.7} />
           <div className="min-w-0 flex-1">
             <div className="text-sm">导入恢复</div>
             <p className="mt-0.5 text-xs text-muted-foreground">备份文件会覆盖当前全部数据，也可用于本地 ↔ 云端迁移</p>
@@ -296,7 +327,7 @@ function DataSection() {
           </label>
         </div>
         <div className="flex items-center gap-3 px-4 py-3">
-          <HardDrive className="size-4 shrink-0 text-primary" strokeWidth={1.7} />
+          <HardDrive className="size-4 shrink-0 text-primary-ink" strokeWidth={1.7} />
           <div className="min-w-0 flex-1 text-sm">{isCloudMode ? '数据在云端同步' : '本地存储占用'}</div>
           <span className="text-xs text-muted-foreground">{isCloudMode ? '无本地占用' : usage ?? '计算中…'}</span>
         </div>
@@ -316,7 +347,7 @@ function AccountSection() {
         <h2 className="mb-2 text-sm font-semibold">账号</h2>
         <div className="rounded-2xl border border-border bg-card">
           <div className="flex items-center gap-3 px-4 py-3">
-            <KeyRound className="size-4 shrink-0 text-primary" strokeWidth={1.7} />
+            <KeyRound className="size-4 shrink-0 text-primary-ink" strokeWidth={1.7} />
             <p className="text-xs text-muted-foreground">本地模式无账号，数据仅存本机。配置云端后账号功能可用。</p>
           </div>
         </div>
@@ -328,7 +359,7 @@ function AccountSection() {
       <h2 className="mb-2 text-sm font-semibold">账号</h2>
       <div className="divide-y divide-border rounded-2xl border border-border bg-card">
         <div className="flex items-center gap-3 px-4 py-3">
-          <KeyRound className="size-4 shrink-0 text-primary" strokeWidth={1.7} />
+          <KeyRound className="size-4 shrink-0 text-primary-ink" strokeWidth={1.7} />
           <div className="min-w-0 flex-1">
             <div className="text-sm">修改密码</div>
             <p className="mt-0.5 text-xs text-muted-foreground">修改后需重新登录</p>
@@ -418,7 +449,7 @@ function AboutSection() {
       <div className="divide-y divide-border rounded-2xl border border-border bg-card">
         {showInstall && (
           <div className="flex items-center gap-3 px-4 py-3">
-            <Smartphone className="size-4 shrink-0 text-primary" strokeWidth={1.7} />
+            <Smartphone className="size-4 shrink-0 text-primary-ink" strokeWidth={1.7} />
             <div className="min-w-0 flex-1">
               <div className="text-sm">添加到主屏幕</div>
               <p className="mt-0.5 text-xs text-muted-foreground">{isIOS ? 'iOS 通过 Safari「分享 → 添加到主屏幕」安装' : '安装到桌面/主屏幕，秒开、离线可用'}</p>
@@ -429,7 +460,7 @@ function AboutSection() {
           </div>
         )}
         <div className="flex items-center gap-3 px-4 py-3">
-          <History className="size-4 shrink-0 text-primary" strokeWidth={1.7} />
+          <History className="size-4 shrink-0 text-primary-ink" strokeWidth={1.7} />
           <div className="min-w-0 flex-1">
             <div className="text-sm">更新日志</div>
             {latest && <p className="mt-0.5 text-xs text-muted-foreground">{latest.version} · {latest.title}</p>}

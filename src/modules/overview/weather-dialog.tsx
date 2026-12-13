@@ -1,13 +1,11 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Droplets, Leaf, SunMedium, Thermometer, Umbrella, Wind } from 'lucide-react'
-import { Dialog, DialogContent } from '@/components/ui/dialog'
-import { Skeleton } from '@/components/ui/skeleton'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import {
-  WEATHER_LABELS, aqiLabel, hhmm, sunProgress, uvLabel, type DailyForecast, type WeatherKind, type WeatherNow,
+  WEATHER_LABELS, cqTime, rainPeriod, aqiLabel, hhmm, sunProgress, uvLabel, type DailyForecast, type WeatherKind, type WeatherNow,
 } from '@/lib/weather'
 import { weatherIconUrl } from '@/lib/weather-icons'
 import { CHONGQING, moonIllumination, moonPhaseName, moonProgress, moonTimes } from '@/lib/moon'
-import { useWeatherQuery } from './weather-data'
 import { cn } from '@/lib/utils'
 import './weather-dialog.css'
 
@@ -33,39 +31,29 @@ function hourIsDay(hourLabel: string): boolean {
   return h >= 6 && h < 19
 }
 
-export function WeatherDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
-  const { data } = useWeatherQuery()
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-full max-w-[27rem] gap-0 overflow-hidden rounded-3xl p-0 sm:max-w-[27rem]">
-        {data ? (
-          <>
-            <SceneHeader w={data} />
-            <div className="max-h-[52dvh] space-y-5 overflow-y-auto p-4">
-              <SunArc today={data.daily[0]} />
-              <MoonArc />
-              <DetailChips w={data} />
-              <HourlyStrip w={data} />
-              <WeekList w={data} />
-            </div>
-          </>
-        ) : (
-          <div className="space-y-3 p-4">
-            <Skeleton className="h-36 w-full rounded-2xl" />
-            <Skeleton className="h-12 w-full" />
-            <Skeleton className="h-24 w-full" />
-            <p className="text-center text-xs text-muted-foreground">天气加载中…</p>
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
-  )
+export function WeatherDialog({ data, selected, open, onOpenChange }: {
+  data: WeatherNow; selected?: string; open: boolean; onOpenChange: (v: boolean) => void
+}) {
+  return <Dialog open={open} onOpenChange={onOpenChange}>
+    <DialogContent className="w-full max-w-[27rem] gap-0 overflow-hidden rounded-3xl p-0 sm:max-w-[27rem]">
+      <DialogTitle className="sr-only">重庆天气详情</DialogTitle>
+      <SceneHeader w={data} />
+      <div className="max-h-[58dvh] space-y-5 overflow-y-auto p-4">
+        <HourlyStrip w={data} selected={selected}/>
+        <DetailChips w={data} />
+        <SunArc today={data.daily.find(d => d.date === cqTime().slice(0,10))} />
+        <MoonArc />
+        <WeekList w={data} />
+        <p className="text-xs text-foreground/80">重庆时间 · <a className="underline" href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a> · 空气数据来自 CAMS</p>
+      </div>
+    </DialogContent>
+  </Dialog>
 }
 
 /** 场景头：按当前天气绘制天空 + 点缀，叠城市/温度信息 */
 function SceneHeader({ w }: { w: WeatherNow }) {
-  const sky = SCENE_SKY[w.kind][w.isDay ? 'day' : 'night']
-  const today = w.daily[0]
+  const sky = SCENE_SKY[w.kind ?? 'overcast'][w.isDay ? 'day' : 'night']
+  const today = w.daily.find(d => d.date === cqTime().slice(0,10))
   const isRainy = w.kind === 'drizzle' || w.kind === 'rain' || w.kind === 'heavy-rain' || w.kind === 'thunder'
   const isSnowy = w.kind === 'snow' || w.kind === 'heavy-snow' || w.kind === 'sleet'
   const isCloudy = w.kind === 'overcast' || w.kind === 'partly' || isRainy || isSnowy
@@ -85,7 +73,7 @@ function SceneHeader({ w }: { w: WeatherNow }) {
       {/* 多云/阴/雨雪：右上主角图标 + 漂移云影 */}
       {isCloudy && (
         <>
-          <img src={weatherIconUrl(w.kind, w.isDay)} alt="" className="absolute -right-3 -top-2 size-32" draggable={false} />
+          <img src={weatherIconUrl(w.kind ?? 'overcast', w.isDay)} alt="" className="absolute -right-3 -top-2 size-32" draggable={false} />
           <i className="wd-cloud" style={{ left: '12%', top: '58%', width: 130, height: 34, opacity: w.isDay ? 0.5 : 0.22, animationDuration: '11s' }} />
           <i className="wd-cloud" style={{ left: '48%', top: '72%', width: 90, height: 26, opacity: w.isDay ? 0.4 : 0.16, animationDuration: '8s', animationDelay: '-3s' }} />
         </>
@@ -99,7 +87,7 @@ function SceneHeader({ w }: { w: WeatherNow }) {
       {/* 底部信息 */}
       <div className="absolute inset-x-0 bottom-0 flex items-end justify-between bg-gradient-to-t from-black/35 to-transparent p-4 pt-8 text-white">
         <div>
-          <p className="text-[11px] opacity-85">重庆 · {WEATHER_LABELS[w.kind]}</p>
+          <p className="text-[11px] opacity-85">重庆 · {w.kind ? WEATHER_LABELS[w.kind] : '天气待更新'}</p>
           <p className="text-4xl font-extrabold font-numeric leading-tight">{w.temperature ?? '--'}°</p>
         </div>
         <div className="text-right text-[11px] opacity-90 font-numeric">
@@ -228,7 +216,7 @@ function SunArc({ today }: { today?: DailyForecast }) {
 /** Date → 'HH:mm'（本地时区）。天气那边的 hhmm() 只吃 'YYYY-MM-DDTHH:mm' 串，月亮这里拿到的是 Date */
 function clock(d: Date | null): string {
   if (!d) return '--:--'
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  return hhmm(cqTime(d.getTime()))
 }
 
 /** 月相圆盘：按亮比例画**真实盈亏**，不是固定圆盘。
@@ -271,7 +259,7 @@ function MoonRiseSetGlyph({ dir, className }: { dir: 'rise' | 'set'; className?:
 function MoonArc() {
   const now = Date.now()
   const illum = moonIllumination(new Date(now))
-  const times = moonTimes(new Date(now), CHONGQING.lat, CHONGQING.lon)
+  const times = moonTimes(new Date(now), CHONGQING.lat, CHONGQING.lon, 480)
   const p = moonProgress(times, now)
   const pct = p ? (p.t * 100).toFixed(2) + '%' : '0%'
   const riseText = clock(times.rise)
@@ -313,44 +301,48 @@ function MoonArc() {
 }
 
 function DetailChips({ w }: { w: WeatherNow }) {
-  const today = w.daily[0]
+  const today = w.daily.find(d => d.date === cqTime().slice(0,10))
   const chips = [
     { icon: Droplets, label: '湿度', value: w.humidity != null ? `${w.humidity}%` : '—' },
     { icon: Thermometer, label: '体感', value: w.apparent != null ? `${w.apparent}°` : '—' },
     { icon: Wind, label: '风速', value: w.wind != null ? `${w.wind} km/h` : '—' },
     { icon: SunMedium, label: '紫外线', value: today?.uvMax != null ? `${today.uvMax} · ${uvLabel(today.uvMax)}` : '—' },
-    { icon: Leaf, label: '空气质量', value: w.air?.aqi != null ? `AQI ${w.air.aqi} · ${aqiLabel(w.air.aqi)}` : '—' },
-    { icon: Umbrella, label: '降水概率', value: today?.precipMax != null ? `${today.precipMax}%` : '—' },
+    { icon: Leaf, label: '美标 AQI', value: w.air?.aqi != null ? `AQI ${w.air.aqi} · ${aqiLabel(w.air.aqi)}` : '—' },
+    { icon: Umbrella, label: '日最高降水概率', value: today?.precipMax != null ? `${today.precipMax}%` : '—' },
   ]
   return (
     <section className="grid grid-cols-3 gap-2">
       {chips.map(c => (
         <div key={c.label} className="rounded-xl bg-muted/60 p-2.5">
           <p className="flex items-center gap-1 text-[10px] text-muted-foreground"><c.icon className="size-3" strokeWidth={1.7} />{c.label}</p>
-          <p className="mt-1 truncate text-[13px] font-semibold font-numeric">{c.value}</p>
+          <p className="mt-1 break-words text-[13px] font-semibold font-numeric">{c.value}</p>
         </div>
       ))}
+      <p className="col-span-full text-xs">PM2.5　{w.air?.pm25 ?? '—'} μg/m³　 ·　 PM10　{w.air?.pm10 ?? '—'} μg/m³</p>
     </section>
   )
 }
 
-function HourlyStrip({ w }: { w: WeatherNow }) {
-  if (w.hourly.length === 0) return null
-  return (
-    <section>
-      <h3 className="mb-2 text-xs font-medium text-muted-foreground">24 小时趋势</h3>
-      <div className="-mx-1 flex gap-0.5 overflow-x-auto px-1 pb-1">
-        {w.hourly.map((h, i) => (
-          <div key={h.time} className={cn('flex w-[2.7rem] shrink-0 flex-col items-center gap-1 rounded-xl py-2', i === 0 && 'bg-primary/8')}>
-            <span className="text-[10px] text-muted-foreground font-numeric">{i === 0 ? '现在' : `${h.hourLabel}时`}</span>
-            <img src={weatherIconUrl(h.kind, hourIsDay(h.hourLabel))} alt={WEATHER_LABELS[h.kind]} title={`${h.hourLabel}:00 ${WEATHER_LABELS[h.kind]}`} className="size-7" draggable={false} />
-            <span className="text-xs font-medium font-numeric">{h.temp ?? '--'}°</span>
-            <span className={cn('text-[10px] font-numeric', (h.precip ?? 0) > 0 ? 'text-sky-600 dark:text-sky-400' : 'opacity-0')} aria-hidden={(h.precip ?? 0) === 0}>{h.precip ?? 0}%</span>
-          </div>
-        ))}
-      </div>
-    </section>
-  )
+function HourlyStrip({ w, selected }: { w: WeatherNow; selected?: string }) {
+  const [time, pick] = useState(selected)
+  const [rain, setRain] = useState(false)
+  const h = w.hourly.find(x => x.time === time) ?? w.hourly[0]
+  if (!h) return <p className="text-sm">暂无逐小时预报</p>
+  return <section>
+    <div className="flex items-center text-sm"><h3 className="mr-auto font-medium">逐小时预报</h3>
+      {['气温','降水'].map((label,i) => <button key={label} type="button" className="h-11 px-2 aria-pressed:underline underline-offset-4 decoration-primary" aria-pressed={!!i===rain} onClick={() => setRain(!!i)}>{label}</button>)}
+    </div>
+    <div className="flex gap-1 overflow-x-auto pb-1">
+      {w.hourly.map(x => <button key={x.time} aria-pressed={x.time===h.time} onClick={() => pick(x.time)}
+        className={cn('flex flex-col w-14 shrink-0 items-center rounded-xl gap-1 text-xs py-2',x.time===h.time && 'bg-primary/15')}>
+        {x.hourLabel === '00' ? '明天' : x.hourLabel+'时'}
+        {rain ? <span className="flex items-end h-7"><span className="w-4 rounded-t-sm bg-sky-600/60" style={{height:(x.precip ?? 0)+'%'}}/></span> :
+          x.kind ? <img src={weatherIconUrl(x.kind,hourIsDay(x.hourLabel))} alt={WEATHER_LABELS[x.kind]} className="size-7"/> : <span className="h-7">—</span>}
+        {rain ? (x.precip ?? '—')+'%' : (x.temp ?? '—')+'°'}
+      </button>)}
+    </div>
+    <p className="mt-2 text-sm leading-relaxed" aria-live="polite">{h.time.slice(5,10)}　{hhmm(h.time)}　{h.temp ?? '—'}°　阵风 {h.gust ?? '—'} km/h<br/>{rainPeriod(h)}　降水概率 {h.precip ?? '—'}% · {h.rain ?? '—'} mm</p>
+  </section>
 }
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
@@ -358,21 +350,21 @@ const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
 function WeekList({ w }: { w: WeatherNow }) {
   const days = w.daily.slice(0, 8)
   if (days.length < 2) return null
-  const lo = Math.min(...days.map(d => d.min ?? 0))
-  const hi = Math.max(...days.map(d => d.max ?? 0))
+  const lo = Math.min(...days.flatMap(d => d.min == null ? [] : [d.min]))
+  const hi = Math.max(...days.flatMap(d => d.max == null ? [] : [d.max]))
   const span = Math.max(1, hi - lo)
   return (
     <section>
-      <h3 className="mb-1 text-xs font-medium text-muted-foreground">七日预报</h3>
-      {days.map((d, i) => {
-        const left = (((d.min ?? lo) - lo) / span) * 100
-        const width = Math.max(6, (((d.max ?? d.min ?? lo) - (d.min ?? lo)) / span) * 100)
+      <h3 className="mb-1 text-xs font-medium text-muted-foreground">今天 + 未来七天</h3>
+      {days.map(d => {
+        const left = d.min == null || !Number.isFinite(lo) ? 0 : ((d.min-lo)/span)*100
+        const width = d.min == null || d.max == null ? 0 : Math.max(6, (((d.max ?? d.min ?? lo) - (d.min ?? lo)) / span) * 100)
         const day = new Date(`${d.date}T12:00:00`)
-        const label = i === 0 ? '今天' : i === 1 ? '明天' : `周${WEEKDAYS[day.getDay()] ?? ''}`
+        const label = d.date === cqTime().slice(0,10) ? '今天' : `周${WEEKDAYS[day.getDay()] ?? ''}`
         return (
           <div key={d.date} className="flex items-center gap-2.5 py-1.5">
-            <span className="w-8 shrink-0 text-xs text-muted-foreground">{label}</span>
-            <img src={weatherIconUrl(d.kind, true)} alt={WEATHER_LABELS[d.kind]} title={WEATHER_LABELS[d.kind]} className="size-7 shrink-0" draggable={false} />
+            <span className="w-20 shrink-0 text-xs text-foreground/80">{d.date.slice(5)} {label}</span>
+            {d.kind ? <img src={weatherIconUrl(d.kind, true)} alt={WEATHER_LABELS[d.kind]} title={WEATHER_LABELS[d.kind]} className="size-7 shrink-0" draggable={false} /> : <span className="size-7">—</span>}
             <span className="w-6 shrink-0 text-right text-xs text-muted-foreground font-numeric">{d.min ?? '--'}°</span>
             <div className="relative h-1.5 flex-1 rounded-full bg-muted">
               <div className="absolute h-full rounded-full bg-gradient-to-r from-sky-400 to-amber-400" style={{ left: `${left}%`, width: `${width}%` }} />

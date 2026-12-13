@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   timeSegmentOf, seededRandom, SEGMENT_BOUNDS,
-  WEATHER_MOOD, BOOT_PLAY_MS, BOOT_FADE_MS, BOOT_WEATHERS, SEGMENT_PALETTES,
+  WEATHER_MOOD, bootDuration, BOOT_WEATHERS, SEGMENT_PALETTES,
 } from '../src/app/boot-scene'
 import { WEATHER_KINDS } from '../src/lib/weather'
 
@@ -41,8 +41,10 @@ describe('天气氛围参数（WEATHER_MOOD）', () => {
     expect(WEATHER_MOOD.thunder.dim).toBeGreaterThan(WEATHER_MOOD.rain.dim)
     expect(WEATHER_MOOD.rain.dim).toBeGreaterThan(WEATHER_MOOD.overcast.dim)
   })
-  it('含退场的总时长小于两秒', () => {
-    expect(BOOT_PLAY_MS + BOOT_FADE_MS).toBeLessThan(2000)
+  it('三档总时长包含退场', () => {
+    expect(bootDuration(1)).toEqual({play:820,fade:180})
+    expect(bootDuration(2)).toEqual({play:1720,fade:280})
+    expect(bootDuration(3)).toEqual({play:2720,fade:280})
   })
   it('四时段调色板齐全（天空 4 色标 + 两层山）', () => {
     for (const seg of ['dawn', 'noon', 'dusk', 'night'] as const) {

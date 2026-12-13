@@ -1,21 +1,12 @@
+import { useEffect, useState } from 'react'
 import { fetchForecast } from '@/lib/forecast'
 import { useQuery } from '@tanstack/react-query'
-import { parseAir, parseWeather, WEATHER_KINDS, type WeatherNow } from '@/lib/weather'
+import { cqTime, sourceAge, parseAir, parseWeather, WEATHER_KINDS, type WeatherNow } from '@/lib/weather'
 
-/**
- * 重庆天气（实况 + 逐小时 + 7 日 + 日出日落/UV），空气质量并行拉取可选失败。
- * 生产：/api/weather + /api/air-quality 两个薄代理；dev：vite proxy 同构直连。
- * 10 分钟新鲜期 + 失败重试 1 次（上游偶发瞬时抖动），CDN 侧另有 30 分钟缓存。
- */
-async function fetchWeather(): Promise<WeatherNow | null> {
-  const [w, a] = await Promise.allSettled([
-    fetchForecast(),
-    fetch('/api/air-quality', { signal: AbortSignal.timeout(4000) }),
-  ])
-  if (w.status !== 'fulfilled') throw new Error('weather fetch failed')
-  const raw = w.value
-  const air = a.status === 'fulfilled' && a.value.ok ? parseAir(await a.value.json()) : null
-  return parseWeather(raw, air)
+async function fetchAir() {
+  const response = await fetch('/api/air-quality', { signal: AbortSignal.timeout(4000) })
+  if (!response.ok) throw new Error('空气数据暂不可用')
+  return parseAir(await response.json())
 }
 
 /** 预览钩子：?wx=rain 强制天气种类、?boot=night 强制昼夜（调弹窗/卡片观感用，不影响正常用户） */
@@ -32,5 +23,22 @@ function applyWxOverride(w: WeatherNow | null | undefined): WeatherNow | null | 
 
 /** 卡片与详情弹窗共用同一个 queryKey，弹窗打开即命中缓存秒出 */
 export function useWeatherQuery() {
-  return useQuery({ queryKey: ['weather'], queryFn: fetchWeather, staleTime: 10 * 60_000, retry: 1, select: applyWxOverride })
+  const [, tick] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => tick(n => n+1), 60000)
+    return () => clearInterval(timer)
+  }, [])
+  const settings = { staleTime: 10 * 60000, refetchInterval: 15 * 60000, retry: false }
+  const forecast = useQuery({ queryKey: ['weather'], queryFn: fetchForecast, ...settings })
+  const air = useQuery({ queryKey: ['air'], queryFn: fetchAir, ...settings })
+  const data = applyWxOverride(parseWeather(forecast.data, air.data))
+  const day = cqTime().slice(0,10)
+  if (data) {
+    data.daily = data.daily.filter(d => d.date >= day)
+    if (!data.source || data.source.slice(0,10) !== day || sourceAge(data.source) < 0) {
+      data.temperature = data.apparent = data.wind = data.humidity = data.kind = null
+    }
+  }
+  return { data, isLoading: forecast.isLoading, isFetching: forecast.isFetching || air.isFetching,
+    refresh: () => { void forecast.refetch({cancelRefetch:false}); void air.refetch({cancelRefetch:false}) } }
 }

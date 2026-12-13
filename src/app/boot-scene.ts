@@ -86,5 +86,16 @@ export function seededRandom(seed: number): () => number {
   }
 }
 
-export const BOOT_PLAY_MS = 1650
-export const BOOT_FADE_MS = 280
+export const BOOT_SECONDS_KEY = 'wb-boot-seconds'
+export const durations = [1, 2, 3] as const
+export type BootSeconds = typeof durations[number]
+export function bootDuration(seconds: BootSeconds) {
+  const fade = seconds === 1 ? 180 : 280
+  return { play: seconds * 1000 - fade, fade }
+}
+export function readBootDuration(): BootSeconds {
+  try {
+    const chosen = localStorage.getItem(BOOT_SECONDS_KEY)
+    return durations.find(n => String(n) === chosen) ?? 2
+  } catch { return 2 }
+}

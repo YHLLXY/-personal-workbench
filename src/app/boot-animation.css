@@ -22,8 +22,8 @@
 .boot-river {
   position:absolute; bottom:0; left:50%; z-index:3;
   width:max(100%,115dvh); height:min(76dvh,max(50.3125dvh,43.75vw));
-  transform-origin:center 80%;
-  animation:boot-settle 2.2s cubic-bezier(.15,.65,.28,1) both;
+  transform:translateX(-50%); transform-origin:center 80%;
+  animation:boot-settle var(--settle) cubic-bezier(.15,.65,.28,1) both;
 }
 .river-lights { opacity:.72 }
 .boot-noon .river-lights { opacity:.22 }
@@ -56,4 +56,9 @@
 @keyframes boot-crossing { to { transform:translateX(156px) } }
 @keyframes boot-glint { to { opacity:.25; translate:2px 2px } }
 @keyframes boot-copy { from { opacity:0; translate:0 8px } }
-@media (prefers-reduced-motion:reduce) { .boot { display:none } }
+.boot-fast .boot-copy, .boot-fast .boot-river { animation:none }
+@media (prefers-reduced-motion:reduce) {
+  .boot:not(.boot-demo) { display:none }
+  .boot-demo *, .boot-demo { animation:none !important; transition:none !important }
+  .boot-demo.exiting { opacity:1 }
+}

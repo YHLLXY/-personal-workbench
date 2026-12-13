@@ -14,9 +14,9 @@ export const WEATHER_KINDS: readonly WeatherKind[] = [
   'drizzle', 'rain', 'heavy-rain', 'sleet', 'snow', 'heavy-snow', 'thunder',
 ]
 
-/** WMO weather code → 12 类；缺失/未知码按晴天（宁要晴天，不要报错） */
-export function mapWmoKind(code: number | null | undefined): WeatherKind {
-  if (code == null || !Number.isFinite(code)) return 'clear'
+/** WMO weather code → 12 类；缺失或未知码保留为空 */
+export function mapWmoKind(code: number | null | undefined): WeatherKind | null {
+  if (code == null || !Number.isInteger(code)) return null
   const c = Math.round(code)
   if (c === 0) return 'clear'
   if (c === 1) return 'mostly-clear'
@@ -31,7 +31,7 @@ export function mapWmoKind(code: number | null | undefined): WeatherKind {
   if (c === 71 || c === 73 || c === 85) return 'snow'
   if (c === 75 || c === 77 || c === 86) return 'heavy-snow'
   if (c >= 95 && c <= 99) return 'thunder'
-  return 'clear'
+  return null
 }
 
 /** 卡片/动画旁的中文描述 */
@@ -53,6 +53,7 @@ export const WEATHER_LABELS: Record<WeatherKind, string> = {
 /** Open-Meteo forecast 接口的原始响应（我们只取用到的字段） */
 export interface OpenMeteoRaw {
   current?: {
+    time?: string
     weather_code?: number
     temperature_2m?: number
     relative_humidity_2m?: number
@@ -64,6 +65,8 @@ export interface OpenMeteoRaw {
     time?: string[]
     temperature_2m?: number[]
     weather_code?: number[]
+    precipitation?: number[]
+    wind_gusts_10m?: number[]
     precipitation_probability?: number[]
   }
   daily?: {
@@ -83,10 +86,10 @@ export interface OpenMeteoAirRaw {
   current?: { pm2_5?: number; pm10?: number; us_aqi?: number }
 }
 
-export interface HourPoint { time: string; hourLabel: string; kind: WeatherKind; temp: number | null; precip: number | null }
+export interface HourPoint { time: string; hourLabel: string; kind: WeatherKind | null; rain: number | null; gust: number | null; temp: number | null; precip: number | null }
 export interface DailyForecast {
   date: string
-  kind: WeatherKind
+  kind: WeatherKind | null
   max: number | null
   min: number | null
   /** 'YYYY-MM-DDTHH:mm' 本地时间 */
@@ -97,14 +100,15 @@ export interface DailyForecast {
 }
 export interface AirNow { aqi: number | null; pm25: number | null; pm10: number | null }
 export interface WeatherNow {
-  kind: WeatherKind
+  source: string | null
+  kind: WeatherKind | null
   temperature: number | null
   isDay: boolean
   humidity: number | null
   apparent: number | null
   wind: number | null
   daily: DailyForecast[]
-  /** 从当前小时起 24 个整点（含当前小时） */
+  /** 未来 24 个整点，降水对应前一小时 */
   hourly: HourPoint[]
   air: AirNow | null
 }
@@ -145,23 +149,37 @@ export function parseAir(raw: OpenMeteoAirRaw | null | undefined): AirNow | null
   }
 }
 
-/** 逐小时切片：从当前小时起 24 个整点（含当前小时，标签「现在」由 UI 决定） */
+/** 重庆固定 UTC+8，接口给的是没有 offset 的当地时间。 */
+export function cqTime(ms = Date.now()) {
+  return new Date(ms + 8*3600000).toISOString().slice(0,16)
+}
+export function sourceAge(time?: string | null, now = Date.now()) {
+  if (!time || !/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(time)) return Infinity
+  const ms = Date.parse(time + '+08:00')
+  return Number.isFinite(ms) && cqTime(ms) === time ? (now-ms)/60000 : Infinity
+}
+export function rainPeriod(h: HourPoint) {
+  const end = Number(h.hourLabel)
+  return (end === 0 ? 23 : end - 1) + '–' + (end || 24) + ' 时'
+}
+
 export function sliceHourly(raw: OpenMeteoRaw['hourly'], now: Date = new Date()): HourPoint[] {
   const times = raw?.time ?? []
-  const pad = (n: number) => String(n).padStart(2, '0')
-  const nowKey = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:00`
-  let start = times.findIndex(t => t >= nowKey)
-  if (start < 0) start = 0
-  return times.slice(start, start + 24).map((time, i) => {
-    const k = start + i
-    return {
+  const key = cqTime(now.getTime())
+  return times.flatMap((time,k) => {
+    if (time <= key || !time.endsWith(':00') || !Number.isFinite(sourceAge(time))) return []
+    const rain = raw?.precipitation?.[k]
+    const gust = raw?.wind_gusts_10m?.[k]
+    return [{
       time,
       hourLabel: time.slice(11, 13),
       kind: mapWmoKind(raw?.weather_code?.[k]),
+      rain: rain != null && Number.isFinite(rain) ? rain : null,
+      gust: gust != null && Number.isFinite(gust) ? Math.round(gust) : null,
       temp: typeof raw?.temperature_2m?.[k] === 'number' ? Math.round(raw.temperature_2m[k]) : null,
-      precip: typeof raw?.precipitation_probability?.[k] === 'number' ? Math.round(raw.precipitation_probability[k]) : null,
-    }
-  })
+      precip: typeof raw?.precipitation_probability?.[k] === 'number' && raw.precipitation_probability[k]>=0 && raw.precipitation_probability[k]<=100 ? Math.round(raw.precipitation_probability[k]) : null,
+    }]
+  }).slice(0,24)
 }
 
 /** 归一化；结构缺失返回 null（调用方走降级），字段级缺失容错 */
@@ -180,6 +198,7 @@ export function parseWeather(raw: OpenMeteoRaw | null | undefined, air: AirNow |
   }))
   const c = raw.current
   return {
+    source: Number.isFinite(sourceAge(c.time)) ? c.time! : null,
     kind: mapWmoKind(c.weather_code),
     temperature: typeof c.temperature_2m === 'number' ? Math.round(c.temperature_2m) : null,
     isDay: c.is_day !== 0,
@@ -210,8 +229,9 @@ export function weatherIconName(kind: WeatherKind, isDay: boolean): string {
  *  日出/日落缺失、时间非法或区间倒置时返回 null（v1.26 抽成纯函数以便单测——旧实现写死在组件里）。 */
 export function sunProgress(sunrise?: string | null, sunset?: string | null, now: number = Date.now()): { t: number; inDay: boolean } | null {
   if (!sunrise || !sunset) return null
-  const sr = new Date(sunrise).getTime()
-  const ss = new Date(sunset).getTime()
+  const instant = (value: string) => Date.parse(/(?:Z|[+-]\d\d:\d\d)$/i.test(value) ? value : value + '+08:00')
+  const sr = instant(sunrise)
+  const ss = instant(sunset)
   if (!Number.isFinite(sr) || !Number.isFinite(ss) || ss <= sr) return null
   return { inDay: now >= sr && now <= ss, t: Math.min(1, Math.max(0, (now - sr) / (ss - sr))) }
 }
