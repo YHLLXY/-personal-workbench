@@ -67,7 +67,7 @@ export function usePlanWrites() {
     /** 每天只允许完成一期。完成日和计划日可能不同，不能清理整条重复序列。 */
     undone: (t: Task, today: string) => run(async () => {
       const items = await repository.listPlanItems()
-      const row = items.filter(i => i.taskId === t.id && i.doneAt && localDateOfISO(i.doneAt) === today)
+      const row = items.filter(i => i.taskId === t.id && i.doneAt && localDateOfISO(i.doneAt) === today && (!t.completedAt || Date.parse(i.doneAt) === Date.parse(t.completedAt)))
         .sort((a, b) => Date.parse(b.doneAt!) - Date.parse(a.doneAt!))[0]
       if (row) await repository.upsertPlanItem({ planDate: row.planDate, taskId: t.id, doneAt: null })
     }),

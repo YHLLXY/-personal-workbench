@@ -1,3 +1,6 @@
+import { useState } from 'react'
+import { completedSteps } from '@/lib/task-rules'
+import { Subtasks } from './subtasks'
 import { CalendarClock, Check, Clock, GripVertical, MoreHorizontal, Repeat, RotateCcw, Star } from 'lucide-react'
 import { todayStr, type Task } from '@/lib/db/types'
 import { repeatLabel } from '@/lib/repeat'
@@ -8,17 +11,10 @@ import { cn } from '@/lib/utils'
 const PRIORITY_DOT: Record<Task['priority'], string> = { high: 'bg-destructive', medium: 'bg-priority', low: 'bg-muted-foreground/40' }
 const PRIORITY_CN: Record<Task['priority'], string> = { high: '高', medium: '中', low: '低' }
 
-/**
- * 任务卡 v2（v1.35，委托书 5.2）。
- *
- * 改动的唯一原因：v1.34 的一张卡上有 **7 个可点元素**（勾选框、标题、星标、清单箭头、⋯、垃圾桶、进行中胶囊），
- * 右侧控件簇占了约 96px，标题被挤到只能缩字。手机上每个 18px 图标都是误触源，误触删除更是没有回执。
- *
- * 现在卡上只留 3 个可点区：**勾选框 / 标题 / ⋯**。其余全部收进操作面板（task-actions-sheet）。
- * 徽章行是纯展示（信息还在，只是不再抢点击）；清单计数、重复规则、备注都照旧显示。
- */
-export function TaskItem({ task, done: doneOverride, onToggle, onOpen, drag, badge, busy }: {
+export function TaskItem({ task, onTag, onSteps, done: doneOverride, onToggle, onOpen, drag, badge, busy }: {
   task: Task
+  onTag?: (tag: string) => void
+  onSteps?: (items: NonNullable<Task['checklist']>) => Promise<void>
   /** done 覆盖：repeat 任务完成当天 status 仍是 todo（同一行滚动），由调用方用 isDoneForToday 收容 */
   busy?: boolean
   done?: boolean
@@ -30,12 +26,13 @@ export function TaskItem({ task, done: doneOverride, onToggle, onOpen, drag, bad
   drag?: { id: string; handle: DragHandleProps }
 }) {
   const done = doneOverride ?? task.status === 'done'
-  const checklist = task.checklist ?? []
+  const [expanded, expand] = useState(false)
+  const checklist = completedSteps(task, done)
   const checklistDone = checklist.filter(c => c.done).length
   const next = checklist.find(c => !c.done)
   const parked = task.status === 'someday'
   const note = task.note?.trim()
-  const chip = dueDateChip(task.dueDate, todayStr())
+  const chip = done && task.repeat ? null : dueDateChip(task.dueDate, todayStr())
   const tone = taskCardTone(task, done)
 
   return (
@@ -71,40 +68,32 @@ export function TaskItem({ task, done: doneOverride, onToggle, onOpen, drag, bad
             {/* 焦点：金黄色实心星（纯展示，切换在操作面板里） */}
             {task.focus && !done && <Star className="size-3.5 shrink-0 mt-[3px] text-amber-500 fill-amber-400" strokeWidth={1.7} aria-label="焦点" />}
             <span className={cn('size-2 rounded-full shrink-0 mt-[6px]', PRIORITY_DOT[task.priority])} title={'优先级 ' + PRIORITY_CN[task.priority]} />
-            {/* 颜色不是唯一载体（WCAG 1.4.1）：读屏用户靠这行文字拿到优先级 */}
-            <span className="sr-only">优先级 {PRIORITY_CN[task.priority]}。</span>
             <button disabled={busy} onClick={onOpen} className="flex-1 min-w-0 text-left">
               <span className={cn('block text-[15px] font-medium leading-snug break-words transition-all duration-300', done && 'line-through text-muted-foreground')}>{task.title}</span>
             </button>
           </div>
-          {next && !done && <div className="mt-1.5 pl-4 flex gap-2 items-center text-xs text-foreground/80">
-            <span aria-hidden className="h-1 w-10 bg-primary/15 rounded-full shrink-0">
-              <span className="block h-full rounded-full bg-primary" style={{ width: (100 * checklistDone / checklist.length) + '%' }} />
+          {!!checklist.length && onSteps && <button type="button" aria-expanded={expanded} onClick={() => expand(!expanded)}
+            className="flex w-full min-h-11 items-center gap-2 text-left text-xs text-foreground/85 hover:underline">
+            <span className="shrink-0 tabular-nums font-medium">{done && task.repeat ? '本次已完成' : '子任务'} {checklistDone}/{checklist.length}
+              <span aria-hidden className="block mt-1 h-1 bg-primary/15 rounded-full"><span className="block h-full rounded-full bg-primary transition-[width] duration-200" style={{width: checklistDone/checklist.length*100+'%'}}/></span>
             </span>
-            <span className="line-clamp-2 break-words">下一步 · {next.text}</span>
-          </div>}
+            <span className="line-clamp-2 break-all">{expanded ? '收起' : next ? '下一步 · ' + next.text : '查看步骤'}</span>
+          </button>}
           {/* v1.25 备注：line-clamp-2 防列表爆炸，全文进操作面板看 */}
           {note && (
             <p title={note} className="mt-1 pl-4 text-xs leading-relaxed text-muted-foreground line-clamp-2 whitespace-pre-wrap break-words">{note}</p>
           )}
-          {(chip || task.dueTime || task.repeat || task.focus || task.status === 'doing' || task.status === 'someday' || checklist.length > 0 || task.tags.length > 0 || badge || (done && task.completedAt)) && (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 pl-4 text-xs text-foreground/75">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-xs text-foreground/80">
               {chip && <span className={cn('flex items-center gap-0.5', chip.overdue && 'text-destructive font-medium')}><CalendarClock className="size-3" />{chip.label}</span>}
-              {task.dueTime && <span className="flex items-center gap-0.5"><Clock className="size-3" />{task.dueTime}</span>}
+              {!(done && task.repeat) && task.dueTime && <span className="flex items-center gap-0.5"><Clock className="size-3" />{task.dueTime}</span>}
               {task.repeat && <span className="flex items-center gap-0.5"><Repeat className="size-3" />{repeatLabel(task.repeat, task.dueDate)}</span>}
-              {task.focus && !done && <span className="bg-amber-400/20 text-amber-700 dark:text-amber-300 rounded-full px-2 py-0.5">焦点</span>}
-              {task.status === 'doing' && !done && <span className="bg-primary/12 text-primary rounded-full px-2 py-0.5">进行中</span>}
+              <span>{PRIORITY_CN[task.priority]}优先级</span>
+              {task.status === 'doing' && !done && <span className="bg-primary/12 text-primary-ink rounded-full px-2 py-0.5">进行中</span>}
               {task.status === 'someday' && <span className="bg-muted text-muted-foreground rounded-full px-2 py-0.5">将来</span>}
               {badge && <span className="bg-muted text-muted-foreground rounded-full px-2 py-0.5">{badge}</span>}
-              {checklist.length > 0 && (
-                <span className={cn('rounded-full px-1.5 py-px', checklistDone === checklist.length ? 'bg-primary/12 text-primary' : 'bg-muted')}>
-                  清单 {checklistDone}/{checklist.length}
-                </span>
-              )}
-              {task.tags.map(tag => <span key={tag} className="break-all">#{tag}</span>)}
+              {task.tags.map(tag => <button key={tag} type="button" onClick={() => onTag?.(tag)} className="rounded-md bg-primary/10 text-primary-ink hover:underline break-all min-h-7 px-1.5">#{tag}</button>)}
               {done && task.completedAt && <span>完成于 {new Date(task.completedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
-            </div>
-          )}
+          </div>
         </div>
         {/* 唯一的操作入口：右侧控件簇从 96px 收到 44px，标题可用宽度 +12% */}
         <button disabled={busy} onClick={onOpen} aria-label="更多操作" title="更多操作"
@@ -112,6 +101,7 @@ export function TaskItem({ task, done: doneOverride, onToggle, onOpen, drag, bad
           <MoreHorizontal className="size-4" />
         </button>
       </div>
+      {expanded && onSteps && <div className="mt-2"><Subtasks inline items={checklist} busy={busy} completed={done} parked={parked} onChange={onSteps}/></div>}
     </div>
   )
 }

@@ -11,6 +11,18 @@ export function isDoneForToday(t: Task, today: string): boolean {
   return t.status === 'done' || (t.repeat != null && t.completedAt !== null && localDateOfISO(t.completedAt) === today)
 }
 
+export function allChecked(items: Task['checklist']) {
+  return !!items?.length && items.every(x => x.done)
+}
+
+export function markSteps(items: Task['checklist'], done: boolean) {
+  return (items ?? []).map(item => ({ ...item, done }))
+}
+
+export function completedSteps(t: Task, done: boolean) {
+  return done && t.repeat ? markSteps(t.checklist, true) : t.checklist ?? []
+}
+
 export interface CompletionPlan {
   /** 落库补丁。乐观更新走 applyTaskPatch，completedAt 的派生规则与仓储层一致 */
   patch: Partial<Task>
@@ -27,13 +39,15 @@ export interface CompletionPlan {
  * 撤销补丁还原「完成前的原值」而不是用 prevOccurrence() 倒推：完成这一刻闭包里就有精确原值。
  */
 export function completionPatch(t: Task, today: string, now = new Date()): CompletionPlan {
+  const steps = t.checklist?.length ? { checklist: markSteps(t.checklist, !t.repeat) } : {}
+  const before = t.checklist?.length ? { checklist: t.checklist } : {}
   if (!t.repeat) {
     const undo: Partial<Task> = { status: t.status === 'done' ? 'todo' : t.status }
-    return { patch: { status: 'done' }, undo }
+    return { patch: { status: 'done', ...steps }, undo: { ...undo, ...before } }
   }
   const completedAt = now.toISOString()
   const next = nextOccurrence(t.dueDate ?? today, t.repeat, completedAt, today)
-  return { patch: { completedAt, dueDate: next }, undo: { completedAt: null, dueDate: t.dueDate }, nextDue: next }
+  return { patch: { completedAt, dueDate: next, ...steps }, undo: { completedAt: t.completedAt, dueDate: t.dueDate, ...before }, nextDue: next }
 }
 
 /**

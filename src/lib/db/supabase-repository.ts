@@ -1,6 +1,7 @@
+import { batchRows, type TaskBatch } from './task-batch'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getSupabaseClient } from './supabase-client'
-import { bakeTaskSort, genId, type PlanItem, type PlanItemInput, type WorkbenchRepository, type Task, type TaskInput, type TaskRepeat, type ChecklistItem, type Habit, type HabitLog, type FocusSession, type Exam, type ExamInput, type Note, type Paper, type HealthLog, type HealthLogInput, type Review, type StudyGoal, type StudyGoalInput, type Folder, type FolderInput, type BackupTables, type Subscriptions, type Reminder, type PushSubscriptionRow, type ChannelConfigs, type ReminderKind, type GrowthAction, type GrowthActionInput, type DailyReport, type DailyReportSection } from './types'
+import { taskCompletionTime, bakeTaskSort, genId, type PlanItem, type PlanItemInput, type WorkbenchRepository, type Task, type TaskInput, type TaskRepeat, type ChecklistItem, type Habit, type HabitLog, type FocusSession, type Exam, type ExamInput, type Note, type Paper, type HealthLog, type HealthLogInput, type Review, type StudyGoal, type StudyGoalInput, type Folder, type FolderInput, type BackupTables, type Subscriptions, type Reminder, type PushSubscriptionRow, type ChannelConfigs, type ReminderKind, type GrowthAction, type GrowthActionInput, type DailyReport, type DailyReportSection } from './types'
 import { assertNoCycle } from './folder-tree'
 
 /** Supabase 行 -> 领域对象 的映射（snake_case -> camelCase） */
@@ -140,15 +141,24 @@ export class SupabaseRepository implements WorkbenchRepository {
   get client() { return this.sb }
 
   async listTasks() { const { data, error } = await this.sb.from('wb_tasks').select('*').order('sort', { ascending: false }); if (error) throw error; return (data ?? []).map(taskFromRow) }
+  async createTaskBatch(batch: TaskBatch) {
+    const rows = batchRows(batch)
+    const {data,error} = await this.sb.rpc('wb_create_task_batch', {
+      p_request: batch.key, p_rows: rows.map(taskToRow),
+    })
+    if (error) throw error
+    if (!Array.isArray(data) || data.length !== rows.length || data.some((r,i) => r.id !== rows[i].id)) throw new Error('等待核对批次回执')
+    return data.map(taskFromRow)
+  }
   async createTask(input: TaskInput) {
     // sort 烘焙公式见 types.bakeTaskSort（迁移 011 / local 惰性归一化同款）
     // note 条件写入：迁移 012 执行前不发 note 键（部署窗口安全，v1.24 教训——无差别写新列曾把云端 createTask 打断 5 天）
-    const { data, error } = await this.sb.from('wb_tasks').insert({ id: genId(), title: input.title, focus: input.focus ?? false, priority: input.priority ?? 'medium', status: input.status ?? 'todo', due_date: input.dueDate ?? null, due_time: input.dueTime ?? null, tags: input.tags ?? [], sort: bakeTaskSort(input.priority ?? 'medium'), repeat: input.repeat ?? null, checklist: input.checklist ?? null, goal_id: input.goalId ?? null, progress_amount: input.progressAmount ?? null, ...(input.note ? { note: input.note } : {}) }).select().single()
+    const { data, error } = await this.sb.from('wb_tasks').insert({ id: genId(), title: input.title, focus: input.focus ?? false, priority: input.priority ?? 'medium', status: input.status ?? 'todo', due_date: input.dueDate ?? null, due_time: input.dueTime ?? null, tags: input.tags ?? [], sort: bakeTaskSort(input.priority ?? 'medium'), repeat: input.repeat ?? null, checklist: input.checklist ?? null, goal_id: input.goalId ?? null, progress_amount: input.progressAmount ?? null, completed_at: taskCompletionTime(input) ?? null, ...(input.note ? { note: input.note } : {}) }).select().single()
     if (error) throw error; return taskFromRow(data)
   }
   async updateTask(id: string, p: Partial<Task>) {
     // 注意：去掉冗余的 p.status !== 'done'（TS2367：第一分支已排除 'done'，后续比较类型无重叠；与 local-repository 逻辑一致）
-    const { data, error } = await this.sb.from('wb_tasks').update({ title: p.title, focus: p.focus, priority: p.priority, status: p.status, due_date: p.dueDate, due_time: p.dueTime, tags: p.tags, sort: p.sort, completed_at: p.status === 'done' ? new Date().toISOString() : p.status !== undefined ? null : p.completedAt, repeat: p.repeat, checklist: p.checklist, note: p.note, goal_id: p.goalId, progress_amount: p.progressAmount }).eq('id', id).select().single()
+    const { data, error } = await this.sb.from('wb_tasks').update({ title: p.title, focus: p.focus, priority: p.priority, status: p.status, due_date: p.dueDate, due_time: p.dueTime, tags: p.tags, sort: p.sort, completed_at: taskCompletionTime(p), repeat: p.repeat, checklist: p.checklist, note: p.note, goal_id: p.goalId, progress_amount: p.progressAmount }).eq('id', id).select().single()
     if (error) throw error; return taskFromRow(data)
   }
   async deleteTask(id: string) { const { error } = await this.sb.from('wb_tasks').delete().eq('id', id); if (error) throw error }

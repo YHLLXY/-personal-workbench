@@ -11,12 +11,13 @@
   --card-foreground: #3E4C59;
   --popover: #FFFFFF;
   --popover-foreground: #3E4C59;
+  --primary-ink: #426c56;
   --primary: #5B8A72;           /* 鼠尾草绿 */
   --primary-foreground: #FFFFFF;
   --secondary: #F0EDE5;         /* 浅米 */
   --secondary-foreground: #5A6B60;
   --muted: #F3F1EB;
-  --muted-foreground: #8B938C;
+  --muted-foreground: #657168;
   --accent: #D9C9A3;            /* 燕麦黄 */
   --accent-foreground: #5A4E33;
   --destructive: #C96A5B;
@@ -44,6 +45,7 @@
   --card-foreground: #E8E6E0;
   --popover: #2E3430;
   --popover-foreground: #E8E6E0;
+  --primary-ink: #A5D1B6;
   --primary: #8FBCA2;
   --primary-foreground: #1E2B23;
   --secondary: #3A423D;
@@ -68,6 +70,7 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
+  --color-primary-ink: var(--primary-ink);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -165,3 +168,12 @@
 @media (prefers-reduced-motion: reduce) {
   .check-pop { animation: none; }
 }
+/* 工作台内的操作与行内反馈共用节奏。 */
+@media (prefers-reduced-motion:no-preference) {
+  .subtask-list { animation: reveal-steps 180ms ease-out }
+  .subtask-list button[aria-pressed=true] svg { animation: tick-step 200ms ease-out }
+  button:active:not(:disabled) { transition-duration:140ms }
+}
+@keyframes reveal-steps { from { opacity:0; transform:translateY(-3px) } }
+@keyframes tick-step { from { transform:scale(.5) } }
+button:focus-visible { outline:2px solid var(--primary); outline-offset:2px }

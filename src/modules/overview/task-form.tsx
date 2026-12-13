@@ -1,14 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ChevronDown, Star } from 'lucide-react'
-import { usePlanWrites } from './day-plan-api'
-import { useTaskMutations } from './api'
-import { toast } from 'sonner'
-import { todayStr } from '@/lib/db/types'
+import { useTaskActions } from './use-task-actions'
+import { useCapture } from './use-capture'
+import { CaptureHints } from './capture-hints'
+import { Subtasks } from './subtasks'
+import { normalizeTags } from './task-planning'
+import { allChecked, isDoneForToday } from '@/lib/task-rules'
+import { genId, localDateOfISO, type ChecklistItem, todayStr } from '@/lib/db/types'
 import { addDays } from '@/lib/repeat'
 import { dayLabel } from '@/lib/day-plan'
 import { cn } from '@/lib/utils'
@@ -27,27 +30,34 @@ function weekdayOf(dateStr: string): number {
 function defaultWeekdays(dueDate: string): number[] { return [weekdayOf(dueDate)] }
 const clampInterval = (n: number) => Math.min(30, Math.max(1, Math.floor(n) || 1))
 
-/**
- * 新建 / 编辑任务表单（v1.35，委托书 5.4）。
- *
- * 旧版把 10 个控件平铺在一个弹窗里：手机上要滚 1.6 屏才能看到「添加」按钮，而其中 9 个是选填的。
- * 现在只有两件事在首屏：**标题**（唯一必填）和**日期**（今天 / 明天 / 自选）。其余全部折进「更多设置」，
- * 提交按钮吸底——键盘弹出时它仍然在屏幕上（这是移动端表单最容易踩的坑）。
- * 桌面端与移动端共用这一个表单，只是外壳不同（Dialog / 底部 Sheet）。
- */
-export function TaskForm({ editing, onDone, initialDate = todayStr() }: { initialDate?: string | null; editing?: Task | null; onDone: () => void }) {
-  const { create, update } = useTaskMutations()
-  const plan = usePlanWrites()
-  const [title, setTitle] = useState('')
+export function TaskForm({ editing, onDone, seed, initialDate = todayStr() }: {
+  seed?: TaskInput; initialDate?: string | null; editing?: Task | null; onDone: (date: string | null) => void
+}) {
+  const { submitForm, pending } = useTaskActions()
+  const [base] = useState(editing ?? seed)
+  const [start] = useState(initialDate)
+  const [manual, setManual] = useState(new Set<string>())
+  const [saving, setSaving] = useState(false)
+  const [items, setItems] = useState<ChecklistItem[]>(base?.checklist ?? [])
+  const [renaming, setRenaming] = useState(false)
+  const [typing, setTyping] = useState('')
+  const [previous, setPrevious] = useState<ChecklistItem[]>()
+  const lock = useRef(false)
+  const today = todayStr()
+  const capture = useCapture(today, start, base?.title, !!base)
+  const { title } = capture.task
+  const readOnly = !!editing && isDoneForToday(editing,today) && (!!editing.repeat || !editing.completedAt || localDateOfISO(editing.completedAt) !== today)
+  const busy = saving || (!!editing && pending.has(editing.id))
+  function touch(name: string) { setManual(old => new Set(old).add(name)) }
   const [note, setNote] = useState('')
   const [status, setStatus] = useState<Task['status']>('todo') // 四态：待办 / 进行中 / 将来 / 已完成（只读）
   const [statusTouched, setStatusTouched] = useState(false) // 只有用户显式改了状态，patch 才带 status
-  const [priority, setPriority] = useState<'high' | 'medium' | 'low'>('medium')
-  const [focus, setFocus] = useState(false)
-  const [dueDate, setDueDate] = useState(todayStr())
+  const [savedPriority, setPriority] = useState<'high' | 'medium' | 'low'>('medium')
+  const [savedFocus, setFocus] = useState(false)
+  const [manualDate, setDueDate] = useState(todayStr())
   // 切到「将来」前的日期，切回来时还原（旧版切到将来不清日期，存下 someday+dueDate 这种自相矛盾的数据）
   const [savedDate, setSavedDate] = useState<string | null>(null)
-  const [dueTime, setDueTime] = useState('')
+  const [manualTime, setDueTime] = useState('')
   const [tagsText, setTagsText] = useState('')
   const [repeatPreset, setRepeatPreset] = useState<RepeatPreset>('none')
   const [repeatInterval, setRepeatInterval] = useState(1)
@@ -57,19 +67,23 @@ export function TaskForm({ editing, onDone, initialDate = todayStr() }: { initia
   // 「更多设置」默认收起；编辑已有复杂任务时自动展开——不然用户看不到自己设过的重复/提醒，会以为丢了
   const [advanced, setAdvanced] = useState(false)
 
+  const priority = manual.has('priority') ? savedPriority : capture.task.priority ?? savedPriority
+  const focus = manual.has('focus') ? savedFocus : capture.task.focus ?? savedFocus
+  const dueDate = manual.has('date') || base ? manualDate : capture.task.dueDate ?? ''
+  const dueTime = manual.has('time') || base ? manualTime : capture.task.dueTime ?? ''
   useEffect(() => {
-    setTitle(editing?.title ?? '')
+    const editing = base
     setNote(editing?.note ?? '')
     // 展示真实状态：done 不再回落成 todo（否则一保存就把已完成任务改回待办）
     setStatus(editing?.status ?? 'todo')
     setStatusTouched(false)
     setPriority(editing?.priority ?? 'medium')
     setFocus(editing?.focus ?? false)
-    setDueDate((editing ? editing.dueDate : initialDate) ?? '')
+    setDueDate((editing ? editing.dueDate : start) ?? '')
     setDueTime(editing?.dueTime ?? '')
     setTagsText(editing?.tags?.join('，') ?? '')
     setSavedDate(null)
-    setAdvanced(Boolean(editing && (editing.note || editing.repeat || editing.dueTime || editing.tags.length > 0 || editing.status === 'doing' || editing.status === 'someday' || editing.priority !== 'medium')))
+    setAdvanced(Boolean(editing && (editing.note || editing.repeat || editing.dueTime || editing.tags?.length || editing.status === 'doing' || editing.status === 'someday' || (editing.priority && editing.priority !== 'medium'))))
     const r = editing?.repeat
     if (r) {
       const ws = [...(r.weekdays ?? [])].sort((a, b) => a - b)
@@ -85,7 +99,7 @@ export function TaskForm({ editing, onDone, initialDate = todayStr() }: { initia
     } else {
       setRepeatPreset('none'); setRepeatInterval(1); setRepeatUnit('daily'); setRepeatWeekdays([]); setRepeatAnchor('due')
     }
-  }, [editing, initialDate])
+  }, [base, start])
 
   const showWeekdayChips = repeatPreset === 'weekly' || (repeatPreset === 'custom' && repeatUnit === 'weekly')
 
@@ -99,6 +113,7 @@ export function TaskForm({ editing, onDone, initialDate = todayStr() }: { initia
     } else if (v !== 'someday' && status === 'someday') {
       setDueDate(savedDate || todayStr())
     }
+    touch('date'); touch('time')
     setStatus(v)
     setStatusTouched(true)
   }
@@ -124,10 +139,12 @@ export function TaskForm({ editing, onDone, initialDate = todayStr() }: { initia
     }
   }
 
-  function submit() {
-    if (!title.trim() || create.isPending || update.isPending) return
-    const tags = tagsText.split(/[,，]/).map(s => s.trim()).filter(Boolean)
+  async function submit() {
+    if (!title.trim() || renaming || busy || lock.current) return
+    const tags = [...new Set([...(manual.has('tags') ? [] : capture.task.tags ?? []), ...normalizeTags(tagsText)])]
+    const checklist = typing.trim() ? [...items, { id: genId(), text: typing.trim(), done: false }] : items
     const payload: TaskInput = {
+      ...(!readOnly && (checklist.length || base?.checklist) ? { checklist } : {}),
       title: title.trim(),
       priority,
       focus,
@@ -144,16 +161,11 @@ export function TaskForm({ editing, onDone, initialDate = todayStr() }: { initia
     // 而云端丢 undefined 键=保留，两边漂移）。有内容才挂；编辑时清空才显式 null
     if (note.trim()) payload.note = note.trim()
     else if (editing?.note) payload.note = null
-    const onSuccess = () => { onDone(); toast.success(editing ? '已保存' : '已添加') }
-    if (editing) update.mutate({ id: editing.id, patch: payload }, { onSuccess: () => {
-      if (editing.status !== 'done' && payload.dueDate && payload.dueDate !== editing.dueDate) {
-        void plan.move(editing, payload.dueDate, todayStr()).then(result => {
-          if (!result.ok) toast.warning('日期已保存，统计未同步')
-        })
-      }
-      onSuccess()
-    } })
-    else create.mutate(payload, { onSuccess })
+    lock.current = true
+    setSaving(true)
+    try {
+      if (await submitForm(editing ?? null, payload, previous)) onDone(previous && allChecked(checklist) && status !== 'someday' ? today : payload.dueDate ?? null)
+    } finally { lock.current = false; setSaving(false) }
   }
 
   const tomorrow = addDays(todayStr(), 1)
@@ -161,23 +173,24 @@ export function TaskForm({ editing, onDone, initialDate = todayStr() }: { initia
   return (
     <form className="flex min-h-0 flex-1 flex-col" onSubmit={e => { e.preventDefault(); submit() }}>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-3">
-        <Input autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="要做什么？"
+        <Input autoFocus {...capture.field} placeholder="要做什么？"
           aria-label="任务内容" className="h-11 text-base" />
+        {!base && <CaptureHints state={{ ...capture, task: { ...capture.task, tags:manual.has('tags') ? normalizeTags(tagsText) : capture.task.tags, priority: manual.has('priority') ? priority : capture.task.priority, focus, dueDate: dueDate || null, dueTime: dueTime || null } }} today={today} someday={status === 'someday'} disabled={busy} />}
         {/* 日期：两个最快档 + 原生日期（44px）。将来任务不排期，整条禁用并说明 */}
         <div className="space-y-1.5">
           <div className="flex items-center gap-2">
             <span className="text-xs text-muted-foreground shrink-0">日期</span>
             {[{ label: '今天', date: todayStr() }, { label: '明天', date: tomorrow }].map(o => (
               <button key={o.label} type="button" disabled={status === 'someday'}
-                onClick={() => setDueDate(o.date)} aria-pressed={dueDate === o.date}
+                onClick={() => { touch('date'); setDueDate(o.date) }} aria-pressed={dueDate === o.date}
                 className={cn('h-9 px-3 rounded-full border text-xs transition-colors disabled:opacity-40',
-                  dueDate === o.date ? 'border-primary bg-primary/10 text-primary font-medium' : 'border-border text-muted-foreground')}>
+                  dueDate === o.date ? 'border-primary bg-primary/10 text-primary-ink font-medium' : 'border-border text-muted-foreground')}>
                 {o.label}
               </button>
             ))}
-            {dueDate && <span className="text-[10px] text-muted-foreground">{dayLabel(dueDate, todayStr())}</span>}
+            {dueDate && dueDate!==today && dueDate!==tomorrow && <span className="text-xs text-foreground/75">{dayLabel(dueDate, today)}</span>}
           </div>
-          <Input id="task-due-date" type="date" value={dueDate} disabled={status === 'someday'} onChange={e => setDueDate(e.target.value)}
+          <Input id="task-due-date" type="date" value={dueDate} disabled={status === 'someday'} onChange={e => { touch('date'); setDueDate(e.target.value) }}
             aria-label={status === 'someday' ? '日期（将来任务不排期）' : '日期'} className="h-11" />
           {status === 'someday' && (
             <Button type="button" variant="outline" className="h-9 w-full text-xs" onClick={() => pickStatus('todo')}>
@@ -186,9 +199,17 @@ export function TaskForm({ editing, onDone, initialDate = todayStr() }: { initia
           )}
         </div>
 
+        {!readOnly && <Subtasks items={items} draft parked={status === 'someday'} busy={busy} onTyping={setTyping} onRenaming={setRenaming}
+          onChange={next => {
+            if (!allChecked(items) && allChecked(next)) setPrevious(items)
+            if (!allChecked(next)) setPrevious(undefined)
+            setItems(next)
+          }}/>}
+        {previous && !typing.trim() && status !== 'someday' && <p role="status" className="text-sm font-medium">保存后同时完成{repeatPreset !== 'none' && '本次，并安排下一期'}</p>}
+        {status === 'done' && (items.some(i => !i.done) || typing.trim()) && !readOnly && <p role="status" className="text-sm">保存后重新打开任务</p>}
         <button type="button" onClick={() => setAdvanced(o => !o)} aria-expanded={advanced}
           className="flex w-full items-center justify-between h-11 px-1 text-xs text-muted-foreground hover:text-foreground transition-colors">
-          <span>更多设置（备注 / 优先级 / 重复 / 提醒 / 标签 / 状态）</span>
+          <span>更多设置（备注、优先级、重复等）</span>
           <ChevronDown className={cn('size-4 transition-transform', advanced && 'rotate-180')} />
         </button>
 
@@ -200,7 +221,7 @@ export function TaskForm({ editing, onDone, initialDate = todayStr() }: { initia
               <Textarea id="task-note" rows={2} value={note} onChange={e => setNote(e.target.value)} placeholder="补充细节、链接、背景…" />
             </div>
             <div className="flex gap-3">
-              <Select value={priority} onValueChange={v => setPriority(v as typeof priority)} items={{ high: '高优先级', medium: '中优先级', low: '低优先级' }}>
+              <Select value={priority} onValueChange={v => { touch('priority'); setPriority(v as typeof priority) }} items={{ high: '高优先级', medium: '中优先级', low: '低优先级' }}>
                 <SelectTrigger className="flex-1"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="high"><span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-destructive" />高优先级</span></SelectItem>
@@ -208,7 +229,7 @@ export function TaskForm({ editing, onDone, initialDate = todayStr() }: { initia
                   <SelectItem value="low"><span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-muted-foreground/40" />低优先级</span></SelectItem>
                 </SelectContent>
               </Select>
-              <Button variant={focus ? 'default' : 'outline'} type="button" className="flex-1 h-9" onClick={() => setFocus(f => !f)}>
+              <Button variant={focus ? 'default' : 'outline'} type="button" className="flex-1 h-9" onClick={() => { touch('focus'); setFocus(!focus) }}>
                 <Star className={cn('size-3.5 mr-1.5', focus && 'fill-current')} strokeWidth={1.7} />{focus ? '取消焦点' : '设为焦点'}
               </Button>
             </div>
@@ -223,7 +244,7 @@ export function TaskForm({ editing, onDone, initialDate = todayStr() }: { initia
                   <div className="flex gap-2">
                     {([['todo', '待办'], ['doing', '进行中'], ['someday', '将来']] as const).map(([v, label]) => (
                       <button key={v} type="button" onClick={() => pickStatus(v)}
-                        className={cn('flex-1 text-xs px-3 py-2 rounded-full border transition-colors', status === v ? 'border-primary bg-primary/10 text-primary font-medium' : 'border-border text-muted-foreground')}>{label}</button>
+                        className={cn('flex-1 text-xs px-3 py-2 rounded-full border transition-colors', status === v ? 'border-primary bg-primary/10 text-primary-ink font-medium' : 'border-border text-muted-foreground')}>{label}</button>
                     ))}
                   </div>
                   <p className="text-[11px] leading-relaxed text-muted-foreground">
@@ -255,7 +276,7 @@ export function TaskForm({ editing, onDone, initialDate = todayStr() }: { initia
                 <div className="flex flex-wrap gap-1">
                   {WEEK_CN.map((label, d) => (
                     <button key={d} type="button" onClick={() => toggleWeekday(d)}
-                      className={cn('size-8 text-xs rounded-full border transition-colors', repeatWeekdays.includes(d) ? 'border-primary bg-primary/10 text-primary font-medium' : 'border-border text-muted-foreground')}>{label}</button>
+                      className={cn('size-8 text-xs rounded-full border transition-colors', repeatWeekdays.includes(d) ? 'border-primary bg-primary/10 text-primary-ink font-medium' : 'border-border text-muted-foreground')}>{label}</button>
                   ))}
                 </div>
               )}
@@ -278,7 +299,7 @@ export function TaskForm({ editing, onDone, initialDate = todayStr() }: { initia
                   <div className="flex gap-1.5">
                     {([['due', '按计划日推'], ['complete', '按完成日推']] as const).map(([v, label]) => (
                       <button key={v} type="button" onClick={() => setRepeatAnchor(v)}
-                        className={cn('flex-1 text-xs px-2 py-1.5 rounded-md border transition-colors', repeatAnchor === v ? 'border-primary bg-primary/10 text-primary font-medium' : 'border-border text-muted-foreground')}>{label}</button>
+                        className={cn('flex-1 text-xs px-2 py-1.5 rounded-md border transition-colors', repeatAnchor === v ? 'border-primary bg-primary/10 text-primary-ink font-medium' : 'border-border text-muted-foreground')}>{label}</button>
                     ))}
                   </div>
                 </div>
@@ -286,19 +307,19 @@ export function TaskForm({ editing, onDone, initialDate = todayStr() }: { initia
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="task-due-time">提醒时间（可选，到点通知）</Label>
-              <Input id="task-due-time" type="time" value={dueTime} onChange={e => setDueTime(e.target.value)} className="h-11" />
+              <Input id="task-due-time" type="time" value={dueTime} disabled={status === 'someday'} onChange={e => { touch('time'); setDueTime(e.target.value) }} className="h-11" />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="task-tags">标签（可选，逗号分隔）</Label>
-              <Input id="task-tags" value={tagsText} onChange={e => setTagsText(e.target.value)} placeholder="如：工作，学习" className="h-11" />
+              <Input id="task-tags" value={manual.has('tags') || base ? tagsText : capture.task.tags?.join('，') ?? ''} onChange={e => { touch('tags'); setTagsText(e.target.value) }} placeholder="如：工作，学习" className="h-11" />
             </div>
           </div>
         )}
       </div>
       {/* 吸底提交：键盘弹出时仍在屏幕上（移动端表单第一坑） */}
       <div className="shrink-0 border-t border-border bg-popover px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
-        <Button type="submit" className="w-full h-11" disabled={!title.trim() || (editing ? update.isPending : create.isPending)}>
-          {editing ? '保存' : '添加'}
+        <Button type="submit" className="w-full h-11" disabled={!title.trim() || busy || renaming}>
+          {renaming ? '请先确认子任务名称' : editing ? '保存' : '添加'}
         </Button>
       </div>
     </form>

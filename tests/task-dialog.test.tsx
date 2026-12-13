@@ -11,13 +11,6 @@ vi.mock('@/lib/db', () => ({
   isCloudMode: false,
   repository: { createTask: createTaskMock, updateTask: updateTaskMock },
 } as never))
-vi.mock('../src/modules/overview/api', () => ({
-  useTaskMutations: () => ({
-    create: { mutate: vi.fn((input: unknown, opts?: { onSuccess?: () => void }) => { createTaskMock(input); opts?.onSuccess?.() }) },
-    update: { mutate: vi.fn((v: unknown, opts?: { onSuccess?: () => void }) => { updateTaskMock(v); opts?.onSuccess?.() }) },
-  }),
-}))
-
 import { TaskDialog } from '../src/modules/overview/task-dialog'
 import { repository } from '@/lib/db'
 
@@ -73,7 +66,7 @@ describe('TaskDialog 状态语义（v1.31）', () => {
   function lastPatch(): Record<string, unknown> {
     const call = (repository.updateTask as ReturnType<typeof vi.fn>).mock.lastCall as unknown[] | undefined
     if (!call) throw new Error('updateTask 未被调用')
-    return (call[0] as { patch: Record<string, unknown> }).patch
+    return call[1] as Record<string, unknown>
   }
   function renderEdit() {
     return render(

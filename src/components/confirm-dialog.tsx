@@ -38,6 +38,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             <DialogTitle>{opts?.title}</DialogTitle>
             {opts?.description && <DialogDescription>{opts.description}</DialogDescription>}
           </DialogHeader>
+          {opts?.content}
           <DialogFooter className="flex-row justify-end gap-2">
             <Button variant="outline" className="h-11 flex-1 sm:flex-none" onClick={() => settle(false)}>取消</Button>
             <Button variant={opts?.destructive ? 'destructive' : 'default'} className="h-11 flex-1 sm:flex-none"

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { QuickCapture } from '../src/app/quick-capture'
 import { useUiStore } from '../src/app/store'
@@ -14,6 +14,23 @@ function renderCapture() {
 
 describe('QuickCapture', () => {
   beforeEach(() => { localStorage.clear(); useUiStore.setState({ captureOpen: true, paletteOpen: false, captureTab: 'task', shortcutsOpen: false }) })
+
+  it('输入法和候选键盘操作不提交，存入将来保留属性并要求明确日期冲突',async()=>{
+    renderCapture()
+    const input=screen.getByPlaceholderText('要做什么？今天到期')
+    fireEvent.change(input,{target:{value:'明天 8:30 提交#学习#重要#'}})
+    fireEvent.keyDown(input,{key:'Enter',isComposing:true,keyCode:229})
+    fireEvent.keyDown(input,{key:'ArrowDown'})
+    fireEvent.keyDown(input,{key:'Enter'})
+    expect(input).toHaveValue('明天 8:30 提交#学习#重要#焦点 ')
+    fireEvent.click(screen.getByRole('checkbox'))
+    const save=screen.getByText('添加任务')
+    expect(save).toBeDisabled()
+    expect(await repository.listTasks()).toHaveLength(0)
+    fireEvent.click(screen.getByText('仍放将来'))
+    fireEvent.click(save)
+    await waitFor(async()=>expect(await repository.listTasks()).toMatchObject([{title:'提交',tags:['学习'],status:'someday',focus:true,priority:'high',dueDate:null,dueTime:null}]))
+  })
 
   it('Escape 关闭面板', () => {
     renderCapture()

@@ -92,7 +92,8 @@ export function filterTasks(tasks: Task[], opts: { tag: string | null; query: st
   const q = opts.query.trim().toLowerCase()
   return tasks.filter(t =>
     (!opts.tag || opts.tag === '全部' || t.tags.includes(opts.tag)) &&
-    (!q || [t.title, t.note, ...t.tags, ...(t.checklist ?? []).map(c => c.text)].some(value => value?.toLowerCase().includes(q))))
+    (/^[#＃]./.test(q) ? t.tags.some(tag => tag.toLowerCase() === q.slice(1)) :
+      !q || [t.title, t.note, ...t.tags, ...(t.checklist ?? []).map(c => c.text)].some(value => value?.toLowerCase().includes(q))))
 }
 function daysBefore(dateStr: string, n: number): string {
   const d = new Date(`${dateStr}T00:00:00`)

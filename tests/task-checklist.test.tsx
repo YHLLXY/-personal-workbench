@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { describe, it, expect } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { TaskActionsSheet } from '../src/modules/overview/task-actions-sheet'
+import { ConfirmContext } from '../src/components/confirm-context'
 import type { ChecklistItem, Task } from '../src/lib/db/types'
 
 /**
@@ -23,7 +24,7 @@ function Harness({ fail = false }: { fail?: boolean }) {
   return (
     <>
       <span data-testid="writes">{writes}</span>
-      <TaskActionsSheet
+      <ConfirmContext.Provider value={async () => true}><TaskActionsSheet
         task={task} done={false} open onOpenChange={() => {}}
         onComplete={() => {}} onReopen={() => {}} onReschedule={() => {}}
         onDefer={() => {}} onShelve={() => {}} onEdit={() => {}} onDelete={() => {}}
@@ -32,13 +33,13 @@ function Harness({ fail = false }: { fail?: boolean }) {
           setWrites(w => w + 1)
           setTask(t => ({ ...t, checklist: items }))
         }}
-      />
+      /></ConfirmContext.Provider>
     </>
   )
 }
 
 function openChecklist() {
-  fireEvent.click(screen.getByRole('button', { name: /拆分 \/ 清单/ }))
+  fireEvent.click(screen.getByRole('button', { name: /添加子任务/ }))
   return screen.getByPlaceholderText('加一条子步骤…') as HTMLInputElement
 }
 
@@ -53,18 +54,18 @@ describe('任务操作面板 · 清单', () => {
     fireEvent.change(input, { target: { value: '步骤 B' } })
     fireEvent.click(screen.getByRole('button', { name: '添加' }))
     await screen.findByText('步骤 B')
-    expect(screen.getByText(/清单 \(0\/2\)/)).toBeTruthy()
+    expect(screen.getByText(/子任务 0\/2/)).toBeTruthy()
 
     // 勾 A：必须带着 B 一起回写，不能拿旧数组把 B 抹掉
     fireEvent.click(screen.getAllByRole('button', { name: '勾选' })[0])
-    await waitFor(() => expect(screen.getByText(/清单 \(1\/2\)/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/子任务 1\/2/)).toBeTruthy())
 
     // 删 B：A 的完成状态保留
     const del = screen.getAllByRole('button', { name: '删除条目' })
     fireEvent.click(del[del.length - 1])
     await waitFor(() => expect(screen.queryByText('步骤 B')).toBeNull())
     expect(screen.getByText('步骤 A')).toBeTruthy()
-    expect(screen.getByText(/清单 \(1\/1\)/)).toBeTruthy()
+    expect(screen.getByText(/子任务 1\/1/)).toBeTruthy()
     // 面板仍开着（标题还在），改期/完成等动作没有被误触发
     expect(screen.getByText('整理错题')).toBeTruthy()
   })

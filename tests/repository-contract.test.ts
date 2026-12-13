@@ -141,7 +141,15 @@ function fakeSupabase(): SupabaseClient {
     }
     return b
   }
-  const client = { from: (name: string) => from(name), auth: { getUser: async () => ({ data: { user: { id: 'u1' } }, error: null }) } }
+  const receipts = new Map<string,Row[]>()
+  async function rpc(name:string,{p_request,p_rows}:{p_request:string;p_rows:Row[]}) {
+    if (name !== 'wb_create_task_batch') throw new Error('unexpected rpc')
+    const original = receipts.get(p_request)
+    if (original && JSON.stringify(p_rows)!==JSON.stringify(original)) return {error:new Error('conflict')}
+    if (!original) { rowsOf('wb_tasks').push(...p_rows); receipts.set(p_request,p_rows) }
+    return {data:p_rows,error:null}
+  }
+  const client = { rpc, from: (name: string) => from(name), auth: { getUser: async () => ({ data: { user: { id: 'u1' } }, error: null }) } }
   // 测试专用后门：直接铺行，用来构造「库里已存在历史重复行」这种经公开接口造不出来的场景（v1.26）
   return Object.assign(client, { __seed: (n: string, rows: Row[]) => { db[n] = rows } }) as unknown as SupabaseClient
 }
@@ -368,7 +376,18 @@ async function runScript(repo: WorkbenchRepository) {
   // —— AI 日报：写入方是服务端（service role），前端只读；本地模式没有这条链路 ——
   const digestSnap = { list: (await repo.listDailyReports()).length, one: await repo.getDailyReport(TODAY) }
 
-  return { habitSnap, habitCascade, taskSnap, repeatSnap, taskNoteSnap, orderSnap, halfSnap, restoreSnap, planSnap, healthSnap, goalSnap, paperSnap, pinnedFirst, noteSnap, reviewSnap, examSnap, growthSnap, focusSnap, folderSnap, pushSnap, channelSnap, digestSnap }
+  const finished = await repo.createTask({title:'拆分后完成',status:'done',checklist:[{id:'x',done:true,text:'提交'}]})
+  expect(finished.completedAt).toBeTruthy()
+  const rolled = await repo.updateTask(finished.id,{status:'todo',completedAt:'2026-12-13T07:30:00.000Z'})
+  expect(rolled.completedAt).toBe('2026-12-13T07:30:00.000Z')
+  const batch = {key:'test-batch',createdAt:'2026-12-13T02:00:00Z',inputs:[{title:'整理',checklist:[{id:'a',text:'打印',done:false}]},{title:'提交'}]}
+  const added = await repo.createTaskBatch(batch)
+  expect(await repo.createTaskBatch(batch)).toEqual(added)
+  await expect(repo.createTaskBatch({...batch,inputs:[{title:'另一件事'}]})).rejects.toThrow()
+  await expect(repo.createTaskBatch({...batch,key:'test-invalid',inputs:[{title:'成功项'},{title:' '}]})).rejects.toThrow()
+  const batchSnap = (await repo.listTasks()).filter(t=>t.id.startsWith('test-'))
+  expect(batchSnap).toHaveLength(2)
+  return { batchSnap, habitSnap, habitCascade, taskSnap, repeatSnap, taskNoteSnap, orderSnap, halfSnap, restoreSnap, planSnap, healthSnap, goalSnap, paperSnap, pinnedFirst, noteSnap, reviewSnap, examSnap, growthSnap, focusSnap, folderSnap, pushSnap, channelSnap, digestSnap }
 }
 
 describe('仓储契约：LocalRepository 与 SupabaseRepository 行为一致', () => {
@@ -391,6 +410,7 @@ describe('仓储契约：LocalRepository 与 SupabaseRepository 行为一致', (
     expect(supaSnap.habitCascade).toEqual(localSnap.habitCascade)
   })
   it('任务：完成时间戳、焦点、删除语义一致', () => {
+    expect(supaSnap.batchSnap).toEqual(localSnap.batchSnap)
     expect(supaSnap.taskSnap).toEqual(localSnap.taskSnap)
   })
   it('任务 v1.24：repeat/checklist 往返一致（部分更新只动 checklist）', () => {

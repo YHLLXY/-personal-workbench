@@ -1,4 +1,5 @@
-import { applyTaskPatch, bakeTaskSort, genId, type PlanItem, type PlanItemInput, type WorkbenchRepository, type Task, type TaskInput, type Habit, type HabitLog, type FocusSession, type Exam, type ExamInput, type Note, type Paper, type HealthLog, type HealthLogInput, type Review, type StudyGoal, type StudyGoalInput, type Folder, type FolderInput, type BackupTables, type Subscriptions, type Reminder, type PushSubscriptionRow, type ChannelConfigs, type GrowthAction, type GrowthActionInput, type DailyReport, todayStr } from './types'
+import { batchRows, type TaskBatch } from './task-batch'
+import { applyTaskPatch, taskCompletionTime, bakeTaskSort, genId, type PlanItem, type PlanItemInput, type WorkbenchRepository, type Task, type TaskInput, type Habit, type HabitLog, type FocusSession, type Exam, type ExamInput, type Note, type Paper, type HealthLog, type HealthLogInput, type Review, type StudyGoal, type StudyGoalInput, type Folder, type FolderInput, type BackupTables, type Subscriptions, type Reminder, type PushSubscriptionRow, type ChannelConfigs, type GrowthAction, type GrowthActionInput, type DailyReport, todayStr } from './types'
 import { assertNoCycle } from './folder-tree'
 import { trimPlanItems } from '../day-plan'
 
@@ -35,9 +36,20 @@ export class LocalRepository implements WorkbenchRepository {
     if (bake) write('tasks', tasks)
     return tasks.sort((a, b) => b.sort - a.sort) // 与云端 listTasks .order('sort', {ascending:false}) 对齐
   }
+  async createTaskBatch(batch: TaskBatch) {
+    const rows = batchRows(batch)
+    const existing = read<Task>('tasks')
+    const previous = existing.filter(t => t.id.startsWith(batch.key+'-'))
+    if (previous.length) {
+      if (JSON.stringify(previous) !== JSON.stringify(rows)) throw new Error('批次已变化')
+      return previous
+    }
+    write('tasks', [...rows,...existing])
+    return rows
+  }
   async createTask(input: TaskInput) {
     // sort 烘焙公式见 types.bakeTaskSort（迁移 011 / 云端 createTask 同款）
-    return insert<Task>('tasks', { id: genId(), title: input.title, focus: input.focus ?? false, priority: input.priority ?? 'medium', status: input.status ?? 'todo', dueDate: input.dueDate ?? null, dueTime: input.dueTime ?? null, tags: input.tags ?? [], sort: bakeTaskSort(input.priority ?? 'medium'), repeat: input.repeat ?? null, checklist: input.checklist, note: input.note ?? null, goalId: input.goalId ?? null, progressAmount: input.progressAmount ?? null, completedAt: null, createdAt: new Date().toISOString() })
+    return insert<Task>('tasks', { id: genId(), title: input.title, focus: input.focus ?? false, priority: input.priority ?? 'medium', status: input.status ?? 'todo', dueDate: input.dueDate ?? null, dueTime: input.dueTime ?? null, tags: input.tags ?? [], sort: bakeTaskSort(input.priority ?? 'medium'), repeat: input.repeat ?? null, checklist: input.checklist, note: input.note ?? null, goalId: input.goalId ?? null, progressAmount: input.progressAmount ?? null, completedAt: taskCompletionTime(input) ?? null, createdAt: new Date().toISOString() })
   }
   async updateTask(id: string, p: Partial<Task>) {
     const rows = read<Task>('tasks')

@@ -25,7 +25,7 @@ export interface Task {
   goalId?: string | null        // v1.36 学习目标归属（迁移 020）；缺省 = 与目标无关的普通任务
   progressAmount?: number | null // v1.36 完成时推进多少目标进度（迁移 020）；缺省 = 按 1 计
 }
-export interface TaskInput { title: string; focus?: boolean; priority?: Task['priority']; status?: Task['status']; dueDate?: string | null; dueTime?: string | null; tags?: string[]; repeat?: TaskRepeat | null; checklist?: ChecklistItem[]; note?: string | null; goalId?: string | null; progressAmount?: number | null }
+export interface TaskInput { completedAt?: string | null; title: string; focus?: boolean; priority?: Task['priority']; status?: Task['status']; dueDate?: string | null; dueTime?: string | null; tags?: string[]; repeat?: TaskRepeat | null; checklist?: ChecklistItem[]; note?: string | null; goalId?: string | null; progressAmount?: number | null }
 
 export interface Habit { id: string; name: string; icon: string; color: string; targetPerDay: number; active: boolean; createdAt: string }
 export interface HabitLog { id: string; habitId: string; logDate: string; count: number }
@@ -190,6 +190,7 @@ export interface ChannelConfigs { serverchanKey: string | null; telegramBotToken
 export interface WorkbenchRepository {
   listTasks(): Promise<Task[]>
   createTask(input: TaskInput): Promise<Task>
+  createTaskBatch(batch: import('./task-batch').TaskBatch): Promise<Task[]>
   /** 每日计划项（v1.35）：只 upsert、不删行——任务删除后历史仍要可读 */
   listPlanItems(): Promise<PlanItem[]>
   upsertPlanItem(input: PlanItemInput): Promise<PlanItem>
@@ -299,13 +300,16 @@ export function localDateOfISO(iso: string): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+export function taskCompletionTime(p: Partial<Task>) {
+  if (p.status === 'done') return p.completedAt ?? new Date().toISOString()
+  return p.completedAt !== undefined ? p.completedAt : p.status !== undefined ? null : undefined
+}
+
 /** 任务 patch 的唯一派生规则：status→done 写完成时间、改回未完成清空、不带 status 时维持/采纳显式 completedAt。
  *  乐观更新与仓储层必须共用此函数——乐观对象要和落库对象完全一致，否则已完成区（todayDone 依赖 completedAt）会先失去任务再等 refetch 收容，出现空帧闪烁（2026-08 反馈） */
 export function applyTaskPatch(current: Task, patch: Partial<Task>): Task {
-  const completedAt = patch.status === 'done' ? new Date().toISOString()
-    : patch.status !== undefined ? null
-    : patch.completedAt !== undefined ? patch.completedAt
-    : current.completedAt ?? null
+  const next = taskCompletionTime(patch)
+  const completedAt = next === undefined ? current.completedAt ?? null : next
   return { ...current, ...patch, completedAt }
 }
 

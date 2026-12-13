@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
-import { Check, ChevronDown, Plus, RotateCcw, Star, Trash2, X } from 'lucide-react'
+import { Check, RotateCcw, Star, Trash2 } from 'lucide-react'
 import { addDays, nextMonday, repeatLabel } from '@/lib/repeat'
-import { genId, todayStr, type ChecklistItem, type Task } from '@/lib/db/types'
+import { Subtasks } from './subtasks'
+import { completedSteps } from '@/lib/task-rules'
+import { todayStr, type ChecklistItem, type Task } from '@/lib/db/types'
 import { dueDateChip } from './task-card'
 import { cn } from '@/lib/utils'
 
@@ -39,51 +41,19 @@ export function TaskActionsSheet({ task, done, open, onOpenChange, onComplete, o
 }) {
   const today = todayStr()
   const [customDate, setCustomDate] = useState('')
-  const [expanded, setExpanded] = useState<boolean>()
-  const checklistOpen = expanded ?? Boolean(task?.checklist?.length)
-  const [newItem, setNewItem] = useState('')
-  const [savingChecklist, setSavingChecklist] = useState(false)
-  const [checklistError, setChecklistError] = useState<string | null>(null)
-  const newItemRef = useRef<HTMLInputElement>(null)
-  const savingRef = useRef(false) // 同步守卫：同一帧内的双击在 setState 生效前也能挡住
-  useEffect(() => { if (open) { setCustomDate(''); setExpanded(undefined); setNewItem(''); setSavingChecklist(false); setChecklistError(null) } }, [open, task?.id])
+  useEffect(() => { if (open) setCustomDate('') }, [open, task?.id])
 
   const parked = task?.status === 'someday'
-  const checklist = task?.checklist ?? []
-  const chip = task ? dueDateChip(task.dueDate, today) : null
+  const checklist = task ? completedSteps(task, done) : []
+  const chip = task && !(task.repeat && done) ? dueDateChip(task.dueDate, today) : null
   const meta = [
     chip?.label,
-    task?.dueTime,
+    task?.repeat && done ? '本次已完成' : task?.dueTime,
     task?.repeat ? repeatLabel(task.repeat, task.dueDate) : null,
     task?.tags.length ? task.tags.join(' / ') : null,
     task?.status === 'doing' ? '进行中' : null,
     done ? '已完成' : null,
   ].filter(Boolean).join(' · ')
-
-  /** 保存清单：写入期间禁用后续修改；失败保留草稿，成功后清输入并保持焦点 */
-  async function persistChecklist(next: ChecklistItem[]): Promise<boolean> {
-    if (!onChecklist || savingRef.current) return false
-    savingRef.current = true
-    setSavingChecklist(true)
-    setChecklistError(null)
-    try {
-      await onChecklist(next)
-      return true
-    } catch {
-      setChecklistError('清单保存失败，请重试')
-      return false
-    } finally {
-      savingRef.current = false
-      setSavingChecklist(false)
-    }
-  }
-
-  async function addChecklistItem() {
-    const text = newItem.trim()
-    if (!text || !task || savingRef.current) return
-    const ok = await persistChecklist([...checklist, { id: genId(), text, done: false }])
-    if (ok) { setNewItem(''); newItemRef.current?.focus() }
-  }
 
   /** 每个动作做完就收起面板：用户在上面已经看到结果了，留着面板只会挡住下面那条 */
   function run(action: () => void) {
@@ -114,49 +84,11 @@ export function TaskActionsSheet({ task, done, open, onOpenChange, onComplete, o
                 <Check className="size-4 mr-1" />完成
               </Button>
             )}
-            <Button variant="outline" className="h-11 flex-1" onClick={() => run(onEdit)}>编辑</Button>
+            {!(done && task?.repeat) && <Button variant="outline" className="h-11 flex-1" onClick={() => run(onEdit)}>编辑</Button>}
           </div>
 
-          {/* 拆分 = 清单条目（决策 5：不新建任务行，避免两套任务） */}
-          {onChecklist && (
-            <section>
-              <button type="button" onClick={() => setExpanded(!checklistOpen)} aria-expanded={checklistOpen}
-                className="flex w-full items-center justify-between h-11 px-1 text-xs text-muted-foreground hover:text-foreground">
-                <span>拆分 / 清单 {checklist.length > 0 && '(' + checklist.filter(c => c.done).length + '/' + checklist.length + ')'}</span>
-                <ChevronDown className={cn('size-4 transition-transform', checklistOpen && 'rotate-180')} />
-              </button>
-              {checklistOpen && (
-                <div className="space-y-1.5 pb-1">
-                  {checklist.map(item => (
-                    <div key={item.id} className="flex items-center gap-2">
-                      <button type="button" disabled={savingChecklist}
-                        onClick={() => void persistChecklist(checklist.map(c => c.id === item.id ? { ...c, done: !c.done } : c))}
-                        aria-label={item.done ? '取消勾选' : '勾选'}
-                        className={cn('size-5 relative after:absolute after:-inset-2 rounded border-[1.5px] shrink-0 flex items-center justify-center transition-all active:scale-90 disabled:opacity-50',
-                          item.done ? 'bg-primary border-primary text-primary-foreground' : 'border-muted-foreground/40 hover:border-primary')}>
-                        {item.done && <Check className="size-3" strokeWidth={3} />}
-                      </button>
-                      <span className={cn('flex-1 min-w-0 text-xs break-words', item.done && 'line-through text-muted-foreground')}>{item.text}</span>
-                      <button type="button" disabled={savingChecklist} onClick={() => void persistChecklist(checklist.filter(c => c.id !== item.id))} aria-label="删除条目"
-                        className="shrink-0 p-3 text-muted-foreground hover:text-destructive transition-colors disabled:opacity-50">
-                        <X className="size-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                  <div className="flex items-center gap-2">
-                    <Plus className="size-3.5 text-muted-foreground shrink-0" />
-                    <input ref={newItemRef} value={newItem} readOnly={savingChecklist} onChange={e => setNewItem(e.target.value)} placeholder="加一条子步骤…"
-                      onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); void addChecklistItem() } }}
-                      className="h-10 flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground/50" />
-                    <Button variant="outline" className="h-10 shrink-0 text-xs" disabled={!newItem.trim() || savingChecklist} onClick={() => void addChecklistItem()}>
-                      {savingChecklist ? '保存中…' : '添加'}
-                    </Button>
-                  </div>
-                  {checklistError && <p role="alert" className="text-[11px] text-destructive">{checklistError}</p>}
-                </div>
-              )}
-            </section>
-          )}
+          {onChecklist && task && (!done || checklist.length > 0) && <Subtasks key={task.id} items={checklist}
+            parked={parked} completed={done} onChange={onChecklist}/>}
 
           {/* 改期：今天/明天/后天/下周一 四个固定档 + 自选（原生 date，44px 高） */}
           {!done && (

@@ -3,6 +3,7 @@ import { createContext, useContext } from 'react'
 export interface ConfirmOptions {
   title: string
   description?: string
+  content?: React.ReactNode
   confirmLabel?: string
   /** 危险操作（删除等）：确认按钮用 destructive 样式 */
   destructive?: boolean
