@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useTasks, useTaskMutations, todayTasks, todayDone, recentOverdue, oldOverdue, filterTasks } from './api'
+import { useTasks, todayTasks, todayDone, recentOverdue, oldOverdue, filterTasks } from './api'
 import { useTaskActions } from './use-task-actions'
 import { usePlanItems, usePlanMaterialize } from './day-plan-api'
 import { TaskItem } from './task-item'
@@ -59,9 +59,8 @@ function groupByDate(list: Task[]): Array<[string, Task[]]> {
 
 export default function TodayTasks() {
   const { data: tasks, isLoading, isError } = useTasks()
-  const { update } = useTaskMutations()
   // 完成 / 撤销 / 批量完成 / 改期 都走唯一入口（v1.35）：规则在 lib/task-rules，回执与落库在 hook 里
-  const { pending, toggle, reopen, completeMany, postponeMany, skipOnce, reschedule, removeTask, defer, shelve, toggleDoing } = useTaskActions()
+  const { pending, editSteps, save, toggle, reopen, completeMany, postponeMany, skipOnce, reschedule, removeTask, defer, shelve, toggleDoing } = useTaskActions()
   const confirm = useConfirm()
   const [params, setParams] = useSearchParams()
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -97,8 +96,8 @@ export default function TodayTasks() {
   const showCreated = (date: string | null) => {
     setQuery('')
     setTag(null)
-    if (!date) setTab('later')
-    else if (date === today) setTab('today')
+    if (!date || date > weekEnd) setTab('later')
+    else if (date <= today) setTab('today')
     else selectDay(date)
   }
   // 计划快照（v1.35）：进入今日页把「今天该有计划项但还没有」的任务补成行，复盘才有当天分母
@@ -125,6 +124,7 @@ export default function TodayTasks() {
   }
 
   // 先按标签/关键词过滤；someday 单独分流，避免同任务重复出现
+  function pickTag(value: string) { setSearchOpen(true); setQuery(''); setTag(value) }
   const filtered = filterTasks(tasks ?? [], { tag, query })
   const pool = filtered.filter(t => t.status !== 'someday')
   const someday = filtered.filter(t => t.status === 'someday')
@@ -176,7 +176,7 @@ export default function TodayTasks() {
     }
     const prevSort = todayById.get(peers[i - 1])?.sort
     const nextSort = todayById.get(peers[i + 1])?.sort
-    update.mutate({ id: movedId, patch: { sort: midpointSort(prevSort, nextSort) } })
+    void save(moved, { sort: midpointSort(prevSort, nextSort) })
   })
 
   // 页签计数：今天用计划快照（含已改期走但仍属今日分母的项）；快照不可用时退回今日到期数
@@ -187,7 +187,7 @@ export default function TodayTasks() {
 
   /** 一段里的普通任务卡（明天/以后共用）：卡上只有勾选、标题、⋯；其余都在操作面板里 */
   const renderRow = (t: Task) => (
-    <TaskItem key={t.id} task={t} busy={pending.has(t.id)} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
+    <TaskItem onTag={pickTag} onSteps={items => editSteps(t, items)} key={t.id} task={t} busy={pending.has(t.id)} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
   )
 
   return (
@@ -199,7 +199,7 @@ export default function TodayTasks() {
             {planError ? (
               <>计划统计暂不可用<span className="text-muted-foreground/70"> · 今天到期 {allToday.length} 项</span></>
             ) : planStats ? (
-              <>今天 {planStats.planned} · 完成 <span className="text-primary">{planStats.done}</span> · 剩余 {planStats.unfinished}
+              <>今天 {planStats.planned} · 完成 <span className="text-primary-ink">{planStats.done}</span> · 剩余 {planStats.unfinished}
                 {planStats.unfinished !== allToday.length && <span> · 待做 {allToday.length}</span>}
                 {planStats.moved > 0 && <span className="text-muted-foreground/80"> · 已改期 {planStats.moved}</span>}
               </>
@@ -211,7 +211,7 @@ export default function TodayTasks() {
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {/* 收尾入口（v1.35）：20:00 后高亮——晚间是它真正被用到的时段 */}
-          <Button variant="outline" onClick={() => setWrapOpen(true)} className={cn('shrink-0', new Date().getHours() >= 20 && 'border-primary/50 text-primary')}>
+          <Button variant="outline" onClick={() => setWrapOpen(true)} className={cn('shrink-0', new Date().getHours() >= 20 && 'border-primary/50 text-primary-ink')}>
             收尾
           </Button>
           <Button onClick={() => { setEditing(null); setDialogOpen(true) }} className="shrink-0"><Plus className="size-4 mr-1" />新建</Button>
@@ -247,7 +247,7 @@ export default function TodayTasks() {
         </button>
         <button type="button" aria-pressed={filter === 'doing'} onClick={() => setFilter(filter === 'doing' ? null : 'doing')}
           className={cn('flex items-center gap-1.5 px-2 py-2 rounded-lg hover:bg-muted', filter === 'doing' && 'bg-primary/15 font-semibold')}>
-          <CirclePlay className="size-3.5 text-primary" />进行中 {doingList.length}
+          <CirclePlay className="size-3.5 text-primary-ink" />进行中 {doingList.length}
         </button>
         <button type="button" aria-expanded={searchOpen} onClick={() => { if (searchOpen) { setQuery(''); setTag(null) } setSearchOpen(!searchOpen) }}
           className={cn('ml-auto inline-flex gap-1.5 items-center rounded-lg py-2 px-2 hover:bg-muted', filtering && 'bg-primary/15 font-semibold')}>
@@ -272,7 +272,7 @@ export default function TodayTasks() {
         <div className="space-y-4">
           <div className="flex items-center justify-between rounded-xl border border-border bg-muted/40 px-3 py-2">
             <span className="text-xs font-medium">筛选：{filter === 'focus' ? '焦点' : '进行中'} · {crossSource.length} 项</span>
-            <button type="button" onClick={() => setFilter(null)} className="text-xs text-primary hover:underline">清除筛选</button>
+            <button type="button" onClick={() => setFilter(null)} className="text-xs text-primary-ink hover:underline">清除筛选</button>
           </div>
           {crossSource.length === 0 ? (
             <EmptyState icon="🔎" title={filtering ? '没有匹配的任务' : filter === 'focus' ? '还没有焦点任务' : '还没有进行中的任务'}
@@ -306,7 +306,7 @@ export default function TodayTasks() {
                 {recent.length > 0 && (
                   <div className="space-y-1.5">
                     {recent.map(t => (
-                      <TaskItem key={t.id} task={t} busy={pending.has(t.id)} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
+                      <TaskItem onTag={pickTag} onSteps={items => editSteps(t, items)} key={t.id} task={t} busy={pending.has(t.id)} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
                     ))}
                   </div>
                 )}
@@ -321,13 +321,13 @@ export default function TodayTasks() {
                     </summary>
                     <div className="px-3 pb-3 space-y-1.5">
                       {old.map(t => (
-                        <TaskItem key={t.id} task={t} busy={pending.has(t.id)} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
+                        <TaskItem onTag={pickTag} onSteps={items => editSteps(t, items)} key={t.id} task={t} busy={pending.has(t.id)} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
                       ))}
                       <Button
                         variant="outline" size="sm" className="w-full text-xs text-destructive border-destructive/30"
                         onClick={() => {
                           void (async () => {
-                            if (!(await confirm({ title: '清理 ' + old.length + ' 项更早的历史待办？', description: '会标记为已完成，不再出现在待办里。重复任务只算今天这一次，序列继续。', confirmLabel: '清理', destructive: true }))) return
+                            if (!(await confirm({ title: '清理 ' + old.length + ' 项更早的历史待办？', description: '含 ' + old.reduce((sum,t) => sum + (t.checklist?.filter(c => !c.done).length ?? 0),0) + ' 个未完子任务。会标记为已完成，不再出现在待办里。重复任务只算今天这一次，序列继续。', confirmLabel: '清理', destructive: true }))) return
                             // 逐条走 completionPatch（v1.35）：原实现直接写 status:'done'，会把重复任务的整条序列终结掉（D-19）
                             completeMany(old, { title: '已清理 ' + old.length + ' 项历史待办' })
                           })()
@@ -347,7 +347,7 @@ export default function TodayTasks() {
                   const t = todayById.get(id)
                   if (!t) return null
                   return (
-                    <TaskItem key={id} task={t} busy={pending.has(t.id)}
+                    <TaskItem onTag={pickTag} onSteps={items => editSteps(t, items)} key={id} task={t} busy={pending.has(t.id)}
                       drag={filtering ? undefined : { id, handle: drag.handleProps(id) }}
                       onToggle={() => toggle(t, { after: () => setDoneOpen(true) })}
                       onOpen={() => setActiveId(t.id)} />
@@ -370,7 +370,7 @@ export default function TodayTasks() {
                   </summary>
                   <div className="px-3 pb-3 space-y-1.5">
                     {doneToday.map(t => (
-                      <TaskItem key={t.id} task={t} busy={pending.has(t.id)} done badge={doneKindLabel(t, planItems, today)} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
+                      <TaskItem onTag={pickTag} onSteps={items => editSteps(t, items)} key={t.id} task={t} busy={pending.has(t.id)} done badge={doneKindLabel(t, planItems, today)} onToggle={() => toggle(t)} onOpen={() => setActiveId(t.id)} />
                     ))}
                   </div>
                 </details>
@@ -431,7 +431,7 @@ export default function TodayTasks() {
       </div>
       <WeekPicker days={days} selected={selected} onSelect={selectDay} />
       </div>
-      <TaskDialog initialDate={initialDate} open={dialogOpen} onOpenChange={setDialogOpen} editing={editing} />
+      <TaskDialog onSaved={editing ? undefined : showCreated} initialDate={initialDate} open={dialogOpen} onOpenChange={setDialogOpen} editing={editing} />
       <EveningWrapUp open={wrapOpen} onOpenChange={setWrapOpen} tasks={allToday} stats={planStats} planError={planError} />
       {/* 操作面板：卡片上只剩 ⋯ 一个入口，改期/延期/搁置/清单/编辑/删除都在这里（v1.35 任务卡 v2） */}
       <TaskActionsSheet
@@ -448,8 +448,8 @@ export default function TodayTasks() {
         onDelete={() => { if (active) void removeTask(active) }}
         onSkipOnce={active?.repeat ? () => skipOnce(active) : undefined}
         onToggleDoing={() => { if (active) toggleDoing(active) }}
-        onToggleFocus={() => { if (active) update.mutate({ id: active.id, patch: { focus: !active.focus } }) }}
-        onChecklist={async items => { if (active) { await update.mutateAsync({ id: active.id, patch: { checklist: items } }) } }} />
+        onToggleFocus={() => { if (active) void save(active, { focus: !active.focus }) }}
+        onChecklist={async items => { if (active) { await editSteps(active, items) } }} />
     </div>
   )
 }

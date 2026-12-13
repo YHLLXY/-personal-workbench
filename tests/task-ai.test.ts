@@ -1,0 +1,73 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import handler, { validateAnalysis } from '../api/task-ai'
+import { draftOf, draftTask, type Candidate } from '../src/modules/overview/task-analysis'
+import { LocalRepository } from '../src/lib/db/local-repository'
+
+const {auth,rpc}=vi.hoisted(()=>({auth:vi.fn(),rpc:vi.fn()}))
+vi.mock('@supabase/supabase-js',()=>({createClient:()=>({auth:{getUser:auth},rpc})}))
+const text='明天提交报告 #学习，海报不用做'
+const example:Candidate={title:'提交报告',date:'2026-12-14',time:null,priority:'high',focus:'suggest',someday:false,uncertain:false,tags:['学习'],steps:['核对数据','提交'],evidence:'明天提交报告 #学习'}
+const data={items:[example],ordered:false,ignored:['海报不用做']}
+afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();vi.resetAllMocks()})
+
+it('仅建议不点星，明确井号覆盖推断，忽略项不入库',()=>{
+  expect(validateAnalysis(data,text)).toEqual(data)
+  const candidate=draftOf(example,null,'2026-12-13',[])
+  expect(draftTask(candidate)).toMatchObject({focus:false,dueDate:'2026-12-14',priority:'high',tags:['学习']})
+  expect(draftOf({...example,evidence:'做事#低优先级#焦点'},null,'2026-12-13',[])).toMatchObject({priority:'low',focus:true})
+  expect(validateAnalysis({...data,items:[{...example,focus:'explicit'}]},text)?.items[0].focus).toBe('suggest')
+})
+it.each([{date:'2026-02-30'},{time:'25:00'},{priority:'p1'},{focus:true},{steps:Array(13).fill('a')},{id:'123'},{evidence:'非原文'},{someday:true}])('拒绝非法模型结果 %o',bad=>{
+  expect(validateAnalysis({...data,items:[{...example,...bad}]},text)).toBeNull()
+})
+function setup() {
+  vi.stubEnv('TASK_AI_USER_ID','u1');vi.stubEnv('TASK_AI_ENABLED','true')
+  vi.stubEnv('LLM_API_KEY','fake');vi.stubEnv('LLM_BASE_URL','https://api.deepseek.com')
+  vi.stubEnv('VITE_SUPABASE_URL','https://testing.invalid');vi.stubEnv('VITE_SUPABASE_ANON_KEY','fake')
+  auth.mockResolvedValue({data:{user:{id:'u1'}}})
+  rpc.mockResolvedValue({data:true})
+  const fetcher=vi.fn()
+  vi.stubGlobal('fetch',fetcher)
+  return fetcher
+}
+async function send(token='Bearer test') {
+  const res={status:vi.fn().mockReturnThis(),json:vi.fn(),setHeader:vi.fn()}
+  await handler({method:'POST',headers:{authorization:token},body:{text,localDate:'2026-12-13',localTime:'10:20',timezone:'Asia/Shanghai',selected:null,unrelated:'private'}} as never,res as never)
+  expect(res.setHeader).toHaveBeenCalledWith('Cache-Control','private, no-store')
+  return res
+}
+it('配置、身份、配额均在模型请求前验证',async()=>{
+  const fetcher=setup()
+  expect((await send('')).status).toHaveBeenCalledWith(401)
+  auth.mockResolvedValueOnce({data:{user:{id:'other'}}})
+  expect((await send()).status).toHaveBeenCalledWith(403)
+  rpc.mockResolvedValue({data:false})
+  expect((await send()).status).toHaveBeenCalledWith(429)
+  vi.stubEnv('LLM_BASE_URL','https://invalid.example')
+  expect((await send()).status).toHaveBeenCalledWith(503)
+  vi.stubEnv('TASK_AI_ENABLED','false')
+  expect((await send()).status).toHaveBeenCalledWith(503)
+  expect(fetcher).not.toHaveBeenCalled()
+})
+it('仅发送白名单字段，一次分析无任务写入，截断不重试',async()=>{
+  const fetcher=setup()
+  for(const finish_reason of ['stop','length']) {
+    fetcher.mockResolvedValueOnce(Response.json({choices:[{finish_reason,message:{content:JSON.stringify(data)}}]}))
+    const res=await send()
+    if(finish_reason==='stop') expect(res.json).toHaveBeenCalledWith(data)
+    else expect(res.status).toHaveBeenCalledWith(422)
+  }
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(fetcher.mock.calls[0][1].body).not.toContain('unrelated')
+  expect(rpc.mock.calls).toEqual([['wb_claim_task_analysis'],['wb_claim_task_analysis']])
+})
+it('批次保存后备份再恢复，子项保留',async()=>{
+  localStorage.clear()
+  const repo=new LocalRepository()
+  const batch={key:'batch-restore',createdAt:new Date().toISOString(),inputs:[draftTask(draftOf(example,null,'2026-12-13',[]))]}
+  const rows=await repo.createTaskBatch(batch)
+  const backup=await repo.exportAll()
+  localStorage.clear()
+  await repo.importAll(backup)
+  expect(await repo.listTasks()).toEqual(rows)
+})

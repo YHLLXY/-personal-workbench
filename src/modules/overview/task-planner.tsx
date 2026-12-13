@@ -1,61 +1,84 @@
-import { useRef, useState } from 'react'
-import { ArrowUp, CalendarDays, CornerDownLeft, Plus } from 'lucide-react'
+import { lazy, Suspense, useRef, useState } from 'react'
+import { ArrowUp, CalendarDays, CornerDownLeft, Plus, ListTree } from 'lucide-react'
+import { genId } from '@/lib/db/types'
+import { isCloudMode } from '@/lib/db'
+import { useQuery } from '@tanstack/react-query'
+import { analyze } from './task-analysis'
 import { toast } from 'sonner'
 import { dayLabel } from '@/lib/day-plan'
 import { cn } from '@/lib/utils'
 import { useTaskMutations } from './api'
-import { nextWeek, parseQuickTask } from './task-planning'
+import { CaptureHints } from './capture-hints'
+import { useCapture } from './use-capture'
+import { TaskDialog } from './task-dialog'
+import { nextWeek } from './task-planning'
+
+const TaskReview = lazy(() => import('./task-review'))
 
 export function QuickTask({ today, initial, onSaved }: {
   today: string; initial: string | null; onSaved: (date: string | null) => void
 }) {
   const { create } = useTaskMutations()
-  const [raw, setRaw] = useState('')
-  const [literal, setLiteral] = useState(false)
+  const s = useCapture(today, initial)
+  const { raw, task } = s
+  const [review, setReview] = useState(false)
+  const ready = useQuery({ queryKey:['task-ai-enabled'], enabled:isCloudMode && import.meta.env.TASK_AI_ENABLED === true, staleTime:300000,
+    retry:false, queryFn:async ({signal}) => (await analyze({check:true},signal)).enabled === true })
+  const lines = task.title.split(/\n/).map(l=>l.trim()).filter(Boolean)
+  const [split, setSplit] = useState(false)
   const [focused, setFocused] = useState(false)
-  const field = useRef<HTMLInputElement>(null)
+  const field = useRef<HTMLTextAreaElement>(null)
   const locked = useRef(false)
-  const task = parseQuickTask(raw, today, initial, literal)
+  const long = raw.includes('\n') || raw.length > 65
   const destination = task.dueDate ? dayLabel(task.dueDate, today) : '待安排'
   async function submit() {
     if (!task.title || locked.current || create.isPending) return
     locked.current = true
     try {
       await create.mutateAsync(task)
-      setRaw('')
-      setLiteral(false)
+      s.change('')
       onSaved(task.dueDate ?? null)
       toast.success('已添加到' + destination, { description: task.title })
       field.current?.focus()
     } catch { /* mutation 已提示，保留输入 */ }
     finally { locked.current = false }
   }
-  const parsed = task.title !== raw.trim()
-  return (
+  return <>
     <form onSubmit={e => { e.preventDefault(); void submit() }}
-      className="rounded-xl border border-primary/30 bg-card focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary">
+      className="rounded-xl border border-primary/35 bg-card transition-shadow focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary">
       <div className="flex items-center gap-2 pl-3 pr-1 py-1">
         <Plus aria-hidden className="size-4 text-primary shrink-0" />
-        <input ref={field} value={raw} readOnly={create.isPending} aria-label="快速添加任务"
+        <textarea ref={field} {...s.field} rows={1} readOnly={create.isPending} aria-label="快速添加任务"
           onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-          onChange={e => { setRaw(e.target.value); if (!e.target.value) setLiteral(false) }}
           onKeyDown={e => {
-            if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault()
+            if (s.keyDown(e)) return
+            if (e.key === 'Enter' && !e.shiftKey && !long) { e.preventDefault(); void submit() }
           }}
-          placeholder={focused ? '明天 14:30 交报告 #学习' : '添加到' + destination + '…'} autoComplete="off"
-          className="min-w-0 flex-1 bg-transparent text-base sm:text-sm outline-none placeholder:text-foreground/60" />
+          placeholder={focused ? '明天 14:30 交报告#学习#重要' : '添加到' + destination + '…'} autoComplete="off"
+          className="min-w-0 flex-1 resize-none bg-transparent text-base sm:text-sm leading-6 outline-none placeholder:text-foreground/60 [field-sizing:content] max-h-24" />
         <button type="submit" disabled={!task.title || create.isPending} aria-label="保存快速任务"
-          className="grid size-10 place-items-center rounded-lg bg-primary text-primary-foreground disabled:bg-muted disabled:text-foreground/60">
+          className="grid size-11 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground disabled:bg-muted disabled:text-foreground/60">
           {raw ? <ArrowUp className="size-4" /> : <CornerDownLeft className="size-4" />}
         </button>
       </div>
-      {raw && <div className="px-3 pb-2.5 flex flex-wrap items-center gap-2 text-xs text-foreground/80">
-          <span aria-live="polite" className="break-all">{[destination, task.dueTime, ...(task.tags ?? []).map(t => '#' + t)].filter(Boolean).join(' · ')}</span>
-          {(parsed || literal) && <button type="button" disabled={create.isPending} onClick={() => setLiteral(!literal)}
-            className="ml-auto underline underline-offset-4">{literal ? '识别日期和标签' : '按原文保存'}</button>}
+      {raw && <div className="px-3 pb-1">
+        <CaptureHints state={s} today={today} disabled={create.isPending} />
+        <div className="flex flex-wrap items-center gap-x-3 text-xs text-foreground/85 border-t mt-1">
+          <button type="button" disabled={create.isPending || !task.title} className="h-11 inline-flex items-center gap-1 hover:underline disabled:opacity-50" onClick={() => setSplit(true)}>
+            <ListTree className="size-4 text-primary"/>拆成子任务
+          </button>
+          {isCloudMode && ready.data && !s.literal && <button type="button" className="min-h-11 font-medium" disabled={create.isPending || !raw.trim()} onClick={() => setReview(true)}>AI 整理 · DeepSeek</button>}
+          {long && <button type="submit" disabled={create.isPending || !task.title} className="ml-auto h-11">保存为一条</button>}
+        </div>
       </div>}
     </form>
-  )
+    {review && <Suspense fallback={<p role="status">正在打开整理预览…</p>}>
+      <TaskReview key={raw} raw={raw} asTags={s.asTags} initial={initial} close={() => setReview(false)}
+        onSaved={date => { setReview(false); s.change(''); onSaved(date) }}/>
+    </Suspense>}
+    <TaskDialog open={split} onOpenChange={setSplit} initialDate={task.dueDate} seed={lines.length < 2 ? task : { ...task, title:lines[0], checklist:lines.slice(1).map(text=>({id:genId(),text,done:false})) }}
+      onSaved={date => { s.change(''); onSaved(date) }} />
+  </>
 }
 
 export function WeekPicker({ days, selected, onSelect, mobile }: {
