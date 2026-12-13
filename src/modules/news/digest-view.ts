@@ -46,12 +46,22 @@ export function reportToMarkdown(r: DailyReport): string {
     for (const it of sec.items) {
       out.push('- **' + it.title + '**')
       if (it.point) out.push('  ' + it.point)
-      if (it.sources.length > 0) {
-        out.push('  来源：' + it.sources.map(s => '[' + s.name + '](' + s.url + ')').join(' · '))
+      if (sourceLinks(it).length > 0) {
+        out.push('  来源：' + sourceLinks(it).map(s => '[' + s.name + '](' + s.url + ')').join(' · '))
       }
     }
     out.push('')
   }
   out.push('---', r.model ? '由 ' + r.model + ' 生成' : 'AI 生成')
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n'
+}
+export function sourceLinks(item: DailyReport['sections'][number]['items'][number]) {
+  return item.sources.filter(({ url }) => {
+    try { return /^https?:$/.test(new URL(url).protocol) } catch { return false }
+  })
+}
+
+export function reportTask(date: string, item: DailyReport['sections'][number]['items'][number]) {
+  return { title: item.title, dueDate: null,
+    note: ['来自 ' + date + ' 日报', ...sourceLinks(item).map(s => s.name + ' ' + s.url)].join('\n') }
 }

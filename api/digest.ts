@@ -269,7 +269,7 @@ async function telegramGetMe(botToken: string): Promise<string> {
   return j.result?.username ?? 'bot'
 }
 
-async function chat(system: string, user: string, opts: { json?: boolean; maxTokens?: number; timeoutMs?: number } = {}): Promise<ChatResult> {
+async function chat(system: string, user: string, opts: { json?: boolean; maxTokens?: number; timeoutMs?: number; probe?: boolean } = {}): Promise<ChatResult> {
   const key = LLM_KEY()
   if (!key) throw new Error('未配置 LLM_API_KEY / DEEPSEEK_API_KEY')
   const mt = opts.maxTokens ?? 1200
@@ -289,14 +289,18 @@ async function chat(system: string, user: string, opts: { json?: boolean; maxTok
     signal: AbortSignal.timeout(Math.min(Math.max(opts.timeoutMs ?? 60_000, 3_000), 60_000)),
   })
   if (!r.ok) throw new Error(`LLM ${r.status} ${(await r.text()).slice(0, 200)}`)
-  const j = (await r.json()) as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }> }
+  const j = (await r.json()) as { usage?: { prompt_tokens?: number; completion_tokens?: number }; choices?: Array<{ message?: { content?: string }; finish_reason?: string }> }
   const choice = j.choices?.[0]
+  console.info('[digest] chat', { finish: choice?.finish_reason, input: j.usage?.prompt_tokens, output: j.usage?.completion_tokens })
   // ⚠️ 截断必须当场抛错，不能把半截 JSON 交给调用方：
   // 调用方拿到它只会说「无法解析」，而真正的原因是额度不够——2026-10-15 线上就这么绕了一圈。
   if (choice?.finish_reason === 'length') {
     throw new Error(`模型输出被截断（max_tokens=${mt} 用尽）。思考 token 也计入这个额度，可调大 maxTokens，或设 LLM_THINKING=off 关掉思考模式`)
   }
-  return { text: choice?.message?.content ?? '' }
+  if (choice?.finish_reason && choice.finish_reason !== 'stop') throw new Error('模型输出未完成')
+  const text = choice?.message?.content?.trim()
+  if (!text && !opts.probe) throw new Error('模型返回空内容')
+  return { text: text ?? '' }
 }
 
 /** 单条资讯 → 结构化结果。提示词参考 Horizon 的 analysis rubric 与 AIHOT 的答案前置模式 */
@@ -666,7 +670,7 @@ export async function runSelfTest(host: string | undefined): Promise<SelfCheck[]
       // deepseek-flash 默认走思考模式，max_tokens 给小了会全花在思考上、content 返回空串——
       // 那依然是连通正常。2026-10-15 线上实测踩到过：自检报红，detail 却写着「正常」。
       // 真正的不通（Key 错 / 模型名错 / 余额不足）会以非 2xx 抛错，走下面的 catch。
-      const { text } = await chat('你是连通性探针，只回一个 JSON。', '返回 {"ok":true}', { maxTokens: 200 })
+      const { text } = await chat('你是连通性探针，只回一个 JSON。', '返回 {"ok":true}', { maxTokens: 200, probe: true })
       out.push({
         name: '模型连通',
         ok: true,

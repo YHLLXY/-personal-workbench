@@ -96,7 +96,7 @@ describe('DailyDigest（v1.27）', () => {
   it('网络错误不误判成「没有日报」：走普通空态而不是让用户去跑迁移', async () => {
     vi.mocked(repository.listDailyReports).mockRejectedValueOnce(new Error('Failed to fetch'))
     renderDigest()
-    await waitFor(() => expect(screen.getByText('还没有日报')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('日报暂时无法加载')).toBeTruthy())
     expect(screen.queryByText('日报功能还没启用')).toBeNull()
   })
 
@@ -138,4 +138,15 @@ describe('DailyDigest（v1.27）', () => {
     expect(md).toContain('[纽约时报](https://a.com/1)')
   })
 
+})
+
+it('历史日报不重建今天，转待办保留来源并默认不排期', async () => {
+  vi.mocked(repository.listDailyReports).mockResolvedValueOnce([{...report,reportDate:'2020-01-01'}])
+  renderDigest()
+  await screen.findByText(report.title)
+  expect(screen.queryByText('重新生成今日日报')).toBeNull()
+  fireEvent.click(screen.getAllByText('转为待办')[0])
+  expect(await screen.findByLabelText('任务内容')).toHaveValue(report.sections[0].items[0].title)
+  expect(screen.getByLabelText('日期')).toHaveValue('')
+  expect(screen.getByLabelText(/备注/)).toHaveValue('来自 2020-01-01 日报\n纽约时报 https://a.com/1\ntelegram https://a.com/2')
 })

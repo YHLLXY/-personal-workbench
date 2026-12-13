@@ -59,7 +59,12 @@ export function useRebuildDigest() {
       const { data: { session } } = await sb.auth.getSession()
       if (!session) throw new Error('未登录')
       const r = await fetch('/api/build-digest', { method: 'POST', headers: { authorization: `Bearer ${session.access_token}` } })
-      return await r.json() as { ok?: boolean; built?: boolean; items?: number; error?: string }
+      const value = await r.json().catch(() => null)
+      if (!r.ok || value?.ok !== true || typeof value.built !== 'boolean') {
+        throw new Error(r.status === 401 ? '登录已失效，请重新登录' :
+          /未配置|缺少 LLM/.test(value?.error ?? '') ? '日报模型尚未配置' : '生成失败，原日报已保留')
+      }
+      return value as { built: boolean; items?: number }
     },
     // 前缀失效：一次覆盖所有 limit 的缓存条目
     onSuccess: () => qc.invalidateQueries({ queryKey: digestKeys.root }),

@@ -4,6 +4,7 @@ import { Newspaper, ArrowRight, Sparkles } from 'lucide-react'
 import { loadHot, type HotItem } from '../../lib/hot'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
+import { cqTime } from '@/lib/weather'
 import { useDailyReports, useNotes } from './api'
 
 export function HotCard() {
@@ -15,13 +16,13 @@ export function HotCard() {
     <Card>
       <CardHeader className="flex items-center justify-between space-y-0 pb-2">
         <CardTitle className="flex items-center gap-2 text-sm"><Newspaper className="size-4 text-primary" strokeWidth={1.7} />今日热点</CardTitle>
-        <Link to="/hot" className="text-xs text-muted-foreground hover:text-primary"><ArrowRight className="size-3.5" /></Link>
+        <Link to="/hot" className="inline-flex gap-1 items-center text-xs text-foreground/80 hover:underline">{report ? '阅读日报' : '查看热榜'}<ArrowRight className="size-3.5" /></Link>
       </CardHeader>
       <CardContent className="space-y-1">
         {/* v1.27：有 AI 日报时优先露出日报（成品层），热榜列表退其后 */}
         {report && (
           <Link to="/hot" className="mb-1.5 block rounded-xl bg-primary/8 px-3 py-2.5 transition-colors hover:bg-primary/15">
-            <span className="flex items-center gap-1 text-[10px] font-medium text-primary"><Sparkles className="size-3" />今日日报 · {report.itemCount} 条 · {report.sourceCount} 个来源</span>
+            <span className="flex items-center gap-1 text-xs font-medium text-foreground/85"><Sparkles className="size-3" />{report.reportDate === cqTime().slice(0,10) ? '今日日报' : report.reportDate.slice(5) + ' 日报'} · {report.itemCount} 条 · {report.sourceCount} 个来源</span>
             <span className="mt-0.5 block text-[13px] font-medium leading-snug">{report.title}</span>
           </Link>
         )}
