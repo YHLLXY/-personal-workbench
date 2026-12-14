@@ -46,3 +46,58 @@ it('断线后重新挂载只查回执，不重复写入或分析',async()=>{
   expect(analyze).toHaveBeenCalledTimes(1)
   expect(lookup).toHaveBeenCalledTimes(2)
 })
+
+async function reviewOne(uncertain=false) {
+  const raw='整理练习册'
+  analyze.mockResolvedValue({items:[{title:raw,date:null,time:null,priority:'medium',focus:'none',someday:false,uncertain,tags:[],steps:[],evidence:raw}],ordered:false,ignored:[]})
+  render(<QueryClientProvider client={new QueryClient()}><TaskReview scope="wb:pending:test:A" raw={raw} asTags={[]} initial={null} close={vi.fn()} onSaved={vi.fn()}/></QueryClientProvider>)
+  fireEvent.click(screen.getByText('同意并分析'))
+  return screen.findByText(/创建 1 项任务/)
+}
+
+it('跨午夜首次保存必须复核，取消保留输入，确认后只提交一次',async()=>{
+  vi.useFakeTimers({toFake:['Date']})
+  try {
+    vi.setSystemTime(new Date(2026,11,14,23,59))
+    const ask=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+    const write=vi.spyOn(repository,'createTaskBatch').mockRejectedValue({code:'42501'})
+    const create=await reviewOne()
+    vi.setSystemTime(new Date(2026,11,15,0,1))
+    fireEvent.click(create)
+    await waitFor(()=>expect(ask).toHaveBeenCalledTimes(1))
+    expect(write).not.toHaveBeenCalled()
+    expect(sessionStorage.length).toBe(0)
+    fireEvent.click(create)
+    await screen.findByText(/无批量创建权限/)
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.length).toBe(0)
+    expect(screen.getByLabelText('候选任务')).toHaveValue('整理练习册')
+  } finally { vi.useRealTimers() }
+})
+
+it('模糊日期必须由本人处理，清除日期同步清除时间',async()=>{
+  const write=vi.spyOn(repository,'createTaskBatch').mockRejectedValue({code:'42501'})
+  const create=await reviewOne(true)
+  expect(create).toBeDisabled()
+  fireEvent.change(screen.getByLabelText('安排方式'),{target:{value:'date'}})
+  fireEvent.change(screen.getByLabelText('时间'),{target:{value:'13:00'}})
+  fireEvent.change(screen.getByLabelText('日期'),{target:{value:''}})
+  fireEvent.click(create)
+  await waitFor(()=>expect(write).toHaveBeenCalledTimes(1))
+  expect(write.mock.calls[0][0].inputs[0]).toMatchObject({dueDate:null,dueTime:null})
+})
+
+it('断线后查不到回执，第二次提交严格复用冻结批次',async()=>{
+  const write=vi.spyOn(repository,'createTaskBatch').mockRejectedValue(new Error('lost'))
+  const lookup=vi.spyOn(repository,'taskBatchReceipt').mockResolvedValue(null)
+  const create=await reviewOne()
+  fireEvent.click(create)
+  const retry=await screen.findByText('核对并重试原批次')
+  expect(screen.getByLabelText('候选任务')).toBeDisabled()
+  fireEvent.click(retry)
+  fireEvent.click(retry)
+  await waitFor(()=>expect(write).toHaveBeenCalledTimes(2))
+  expect(write.mock.calls[1][0]).toBe(write.mock.calls[0][0])
+  expect(analyze).toHaveBeenCalledTimes(1)
+  expect(lookup).toHaveBeenCalledTimes(1)
+})

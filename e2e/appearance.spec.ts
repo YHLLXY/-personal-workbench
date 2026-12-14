@@ -29,6 +29,7 @@ test('开场选择记忆与静态预览，示例只能演练、不调用服务�
   const modal=page.getByRole('dialog')
   await expect(modal.getByText('已选 3 项，含 3 个子任务')).toBeVisible()
   await capture(page,'task-review')
+  await modal.locator('fieldset summary').first().click()
   await modal.getByText('步骤拆为独立任务').click()
   await expect(modal.getByText('已选 6 项，含 0 个子任务')).toBeVisible()
   await modal.getByText('撤销拆分或合并').click()
