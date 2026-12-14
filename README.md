@@ -1,225 +1,255 @@
-# 个人工作台（Personal Workbench）
+# 个人工作台 · Personal Workbench
 
 [![CI](https://github.com/YHLLXY/-personal-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/YHLLXY/-personal-workbench/actions/workflows/ci.yml)
-![React 19](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
-![Vite](https://img.shields.io/badge/Vite-8-646cff?logo=vite&logoColor=white)
-![Tailwind CSS v4](https://img.shields.io/badge/Tailwind-v4-38bdf8?logo=tailwindcss&logoColor=white)
-![PWA](https://img.shields.io/badge/PWA-installable%20%7C%20offline-5a0fc8?logo=pwa&logoColor=white)
+[![v1.40.0](https://img.shields.io/badge/version-1.40.0-426c56)](https://github.com/YHLLXY/-personal-workbench/tree/v1.40.0)
+![React 19](https://img.shields.io/badge/React-19-277da1)
+![PWA](https://img.shields.io/badge/PWA-installable-5b8a72)
 
-> 一个给「一个人」用的效率工作台 PWA：待办、学习、健康、复盘、资料、提醒、项目看板——全部装进一个手机秒开、离线可用、数据完全自有的 Web 应用。
+一个人用的日常工作台。早上看重庆天气，安排今天要做的事。白天把任务拆成小步，用番茄钟记录专注。晚上整理余项，回看这一周的计划完成情况。
 
-## 这是个什么项目
+[快速开始](#快速开始) · [每日待办](#每日待办) · [功能地图](#功能地图) · [备份与恢复](#备份与恢复) · [云端部署](#云端部署) · [环境变量](#环境变量) · [开发与验证](#开发与验证) · [常见问题](#常见问题)
 
-为单一用户（我自己）定制的个人效率系统，替代「效率工具一大堆、数据散落各处」的状态。几个核心取向：
+> **v1.40.0 · 2026-12-13**　快录支持连续标签和优先级，勾完子任务可自动完成父任务。新增三档开场时长、逐小时天气和日报转待办。**待办 AI 只开放固定示例**，真实分析与批量写入保持关闭。已有的 AI 日报独立运行。[查看更新日志](./src/app/changelog.ts)
 
-- **数据完全自有**：本地模式数据存在浏览器 IndexedDB；云端模式存在自己的 Supabase（PostgreSQL + 行级安全），不存在任何第三方效率服务的数据库里。
-- **移动端优先的 PWA**：添加到主屏幕即像原生应用一样使用，支持离线、系统通知、Web Push 推送；首屏体积有体检脚本留底（只拦灾难线，不拦功能）。
-- **单用户设计**：没有多租户、没有权限体系，一切取舍以「稳定 > 完美，实用 > 花架子」为准绳。
+## 快速开始
 
-## 功能模块
+### 在本机试用
 
-| 模块 | 路径 | 说明 |
-|---|---|---|
-| 工作台总览 | `/` | 桌面端卡片网格首页（跨度/顺序可配），问候语、七日计划兑现率与专注分钟、各模块核心卡片一屏尽览 |
-| 任务 | `/tasks` | 今天、未来七天、以后，跨日星标和进行中，按日快录、清单下一步、整理今日余项 |
-| 学习管理 | `/study` | 学习目标（步进/速率两种推进方式 + 里程碑庆祝）、考试倒计时与到期提醒 |
-| 番茄钟 | `/pomodoro` | 绑定学习主题的专注计时、提示音、完成庆祝、专注时长统计 |
-| 自我提升 | `/growth` | 行动打卡（连击激励/完成庆祝）、行动详情与周趋势 |
-| 运动健康 | `/health` | 习惯打卡（与「自我提升」打卡归属单一入口分离）、体重/睡眠/运动记录、14 天热力图 |
-| 复盘 | `/review` | 每日复盘、明日计划一键转待办、心情/评分趋势、连续天数 |
-| 今日热点 | `/hot` | **AI 日报**（默认 Tab：每天自动生成的资讯简报）+ 多平台热榜聚合、已读标记、一键存为速记 |
-| 灵感速记 | `/notes` | 快速记录、搜索、多标签、归档 |
-| 资料库 | `/papers` | 论文库：文件夹树、想读/在读/读完状态、评分、BibTeX 引用导出 |
-| 提醒中心 | `/reminders` | 任务/考试到期提醒，应用内横幅 + Web Push 双通道，侧边栏未读角标 |
-| 我的项目 | `/projects` | 私有知识库「门户口」文档的只读镜像（10 分钟缓存），详情页展示 |
-| 我的 | `/settings` | 身份卡、累计统计、周趋势、外观主题、通知与推送配置、数据导入导出、更新日志与 PWA 安装 |
-
-**跨模块通用能力**：⌘K 命令面板（全局搜索任务/笔记/热点/导航）、快速捕获（全局快捷键 + 移动端 FAB）、浅色/深色主题、随重庆天气和时段变化的江景开场（设置 → 外观可关）、JSON 数据备份与恢复、桌面侧边栏 / 移动端底部 Tab + 悬浮按钮的响应式布局。
-
-## 每日安排
-
-- 在任务页或快速捕获里输入「明天 14:30 交报告 #学习」。日期和时间写在开头，用空格分开，标签放在末尾。提交前可切回原文。单独使用“今天”“明天”“后天”或 24 小时时间也可以。
-- 点未来七天中的一天查看安排，快录和新建默认选中这一天。手机从“明天及近期”进入。任务页的跨模块快速捕获在手机顶栏。
-- 星标和进行中跨日期可见。收尾整理全天余项，搜索不会缩小范围。已改期的计划仍在原计划日分母中。
-- 冷启动可以点击或按 Esc 跳过。返回前台不会重播，减弱动态设置优先。
-
-## 技术栈
-
-| 层 | 选型 |
-|---|---|
-| 前端 | React 19 · TypeScript（strict）· Vite 8 · React Router 7 |
-| 样式/UI | Tailwind CSS v4 · shadcn 风格组件（base-ui 底座）· lucide-react 图标 |
-| 状态/数据 | TanStack React Query v5 · Zustand |
-| 后端 | Supabase（PostgreSQL + RLS + Auth）· Vercel Serverless Functions |
-| PWA | vite-plugin-pwa（Workbox injectManifest） |
-| 测试/质量 | Vitest + Testing Library · Playwright · oxlint · GitHub Actions CI |
-
-## 架构
-
-### 数据流
-
-```
-组件（src/modules/*）
-  │  useQuery / useMutation —— modules/*/api.ts（queryKey 常量导出，mutation onSuccess 失效缓存）
-  ▼
-仓储接口（src/lib/db/types.ts）
-  │  按 isCloudMode 自动分流
-  ├─▶ LocalRepository      ── IndexedDB + localStorage（离线使用 / 本地开发 / 全量测试）
-  └─▶ SupabaseRepository   ── Supabase Postgres + RLS + Auth（云端同步）
-                                 ▲
-Vercel Functions（api/*.ts）────┘  定时提醒扫描 + Web Push / 天气与空气质量代理
-                                   / 多源热榜聚合 / 知识库门户口镜像
-```
-
-UI 不直接触碰仓储实现细节，全部经 React Query hooks 走仓储接口。
-
-### 模块注册表
-
-侧边栏、移动端底部 Tab、路由、首页卡片**全部由 `src/registry.ts` 一处注册生成**——新增一个页面只需在注册表加一条（路径 + 懒加载组件），导航和首页卡片自动出现。页面组件经 `lazyRetry` 懒加载（chunk 加载失败自动重试 + 防死循环守卫）。
-
-### 双仓储同构
-
-- 未配置 Supabase 环境变量时自动进入**本地模式**（IndexedDB/localStorage）；配置后走**云端模式**。
-- 两套实现**必须行为一致**：`tests/repository-contract.test.ts` 用同一段操作脚本分别驱动两个仓储并对比结果，防止云端/本地行为漂移。
-
-### Serverless 单文件约束
-
-`api/*.ts` 每个端点一个自包含文件——Vercel 运行时不支持跨文件相对导入，业务逻辑写在同文件内（npm 包导入不受限）。
-
-## PWA 与离线能力
-
-- **预缓存 + 自动升级**：全部构建产物 Workbox precache；`skipWaiting + clientsClaim` 的 autoUpdate 模式让手机下次打开即用上新版本。
-- **运行时缓存**：自家 `/api/*` GET 走 StaleWhileRevalidate（弱网秒开，1 小时内最多 10 条）；跨域图片 CacheFirst（30 天，最多 50 张）。
-- **离线回退**：导航请求失败时返回缓存的 index.html，断网可继续使用本地数据。
-- **Web Push**：VAPID 密钥体系；Service Worker 的 `push` 事件弹系统通知、`notificationclick` 聚焦/打开窗口；前台到期提醒走 `registration.showNotification`（Chrome 与 iOS 唯一共同合法路径），通知失败静默降级为应用内提醒。
-- **安装**：桌面/安卓在「我的」页一键安装，iOS 走添加到主屏幕指引。
-
-## 本地开发
+准备 Git、Node.js 22 的近期版本和 npm。CI 也使用 Node.js 22。新克隆的项目无需账号、数据库或模型密钥。
 
 ```bash
-npm install
-npm run dev            # http://localhost:5173 —— 无环境变量即本地模式，数据存浏览器
-npm test               # vitest 全量
-npm run lint           # oxlint
-npm run build          # tsc -b && vite build
-npm run check:bundle   # 体积体检（只拦灾难线，不拦功能）
-npm run test:e2e       # Playwright 冒烟（本地 IndexedDB 模式，无需任何环境变量）
+git clone https://github.com/YHLLXY/-personal-workbench.git
+cd ./-personal-workbench
+npm ci
+npm run dev
 ```
 
-## 质量门禁
+打开终端输出的地址，通常是 [http://localhost:5173](http://localhost:5173)。已有仓库可直接在项目根目录执行后两行。希望只在本机体验时，确认没有从 `.env.local` 或终端环境同时加载两个 Supabase 变量。
 
-每次 push / PR 由 GitHub Actions 跑两个 job：**ci**（oxlint + vitest + build + 体积体检）与 **e2e**（Playwright 冒烟）。本地提交前同样全量验证；发版用一条命令：
+**第一次用，可以这样走一遍。**
+
+1. 进入「任务」，输入 `明天 14:30 交报告#学习#重要#焦点`。先核对输入框下的日期、时间、标签、优先级和星标。
+2. 点「拆成子任务」，添加「核对图表」「导出 PDF」并保存。在明天的任务中勾掉第一步，父任务仍可继续。勾掉第二步，父任务自动完成。
+3. 在「我的 → 外观」切换开场时长，点「预览一次」。在「我的 → 每日待办」试用 AI 整理示例，不需要提供个人任务内容。
+
+### 选择运行方式
+
+| 场景 | 能做什么 | 需要准备 |
+|---|---|---|
+| 本地模式 | 待办、学习、专注、习惯、复盘、资料与 JSON 备份 | 浏览器允许站点存储 |
+| 云端模式 | 登录后在多台设备访问同一份业务数据 | Supabase Auth、数据库结构和两个前端变量 |
+| 天气与空气质量 | 固定重庆坐标的在线预报 | 本地 Vite 已配置代理，生产使用 Vercel 函数 |
+| 热榜、日报、私有项目、远程提醒 | 各自的在线服务，按需开启 | 部署对应 API，按下文配置账号、密钥和定时任务 |
+
+`npm run dev` 只代理天气和空气质量。`npm run preview` 用来检查构建产物。两者都不会启动仓库中的 Vercel 函数。测试完整服务链路时使用独立的预览部署和测试库。
+
+## 每日待办
+
+### 一句话录入
+
+任务页快录与快速捕获在本机解析日期、时间和井号。日期写在开头，时间用 24 小时制，日期、时间和正文之间各留一个空格。
+
+| 输入 | 保存效果 |
+|---|---|
+| `明天 14:30 交报告#学习#重要#焦点` | 标题「交报告」，明天 14:30，标签「学习」，高优先级并加星 |
+| `后天 整理文献＃论文＃科研` | 后天安排一条任务，带两个普通标签 |
+| `#会议 准备议程` | 前置标签之后留空格，让正文有明确起点 |
+| `复习章节#高优先级#低优先级` | 最后一个优先级生效，保存为低优先级 |
+| `核对 C# 例题 #123` | 语言名和纯数字编号保留在标题里 |
+
+- 日期词支持「今天」「明天」「后天」。在未来七天选中某一天后，新任务默认放到那天。只写时间且没有选定日期时，按今天处理。
+- `#重要` 等同于 `#高优先级`，还可用 `#中优先级`、`#低优先级`。`#焦点` 只加星，不改日期。要把「重要」当普通标签，点预览里的属性即可转换。
+- 输入 `#` 或 `＃` 查看候选。用方向键选择，Enter 确认候选，Esc 收起。短文本可直接按 Enter 保存，Shift + Enter 换行。判断有误时可选「按原文保存」。
+- 在任务列表点标签可筛选。搜索也会检查备注和子任务。编辑已有任务时，使用表单里的属性控件调整日期、标签和优先级。
+
+### 把一件事分步做完
+
+将下面几行粘贴到任务页快录框，点「拆成子任务」。第一行作为父任务，其余非空行生成可编辑的步骤。选择「保存为一条」则保留整段文本。
+
+```text
+今天 准备组会#科研
+核对实验记录
+挑选两张对比图
+导出汇报材料
+```
+
+- **创建前后都能拆。** 新建或编辑时可增删、改名、调整顺序。保存后也可以在任务行展开清单，逐项勾选。
+- **只记一次完成。** 同一条任务下保留一层清单。勾完非空清单的最后一步，父任务自动完成。直接完成仍有未勾步骤的父任务时，先确认如何处理剩余步骤。
+- **重复任务按期计算。** 本期完成后，下一期保留步骤文字并重置勾选。误操作可用完成提示中的撤销。清单没有跨任务的前置锁定功能。
+
+### 理解今天、焦点和收尾
+
+「今天」按设备本地日期和任务计划日计算。过去到期的事项单独提示。星标表示值得关注，进行中表示已经着手，两者都可以跨日期查看。点击未来七天中的日期可以查看当天负荷并直接添加任务。
+
+收尾会列出今天全部剩余事项，即使当时正在搜索。改期后，原计划日仍会保留这条计划记录。首页近七天趋势按计划日展示完成比例，并列出专注分钟，方便分辨「按时完成」和「后来改期」。
+
+### 区分三种整理方式
+
+| 入口 | 输入和去向 |
+|---|---|
+| 任务 → 拆成子任务 | 本机按行解析，确认保存后写入当前仓储 |
+| 我的 → 每日待办 → 体验 AI 整理示例 | 使用固定示例练习拆分、合并、修改日期、优先级和焦点。示例不请求模型，不保存任务 |
+| 今日热点 → AI 日报 → 转待办 | 云端日报基于资讯生成。转入时先打开带来源的任务草稿，编辑并保存后才创建待办 |
+
+真实待办 AI 尚未开放。`TASK_AI_ENABLED` 保持未设置或 `false`，`TASK_AI_USER_ID` 预留。当前迁移未提供 `wb_task_ai_ready`、`wb_claim_task_analysis` 和 `wb_create_task_batch`。仅填入模型密钥无法启用。后续需在隔离库验证用户权限、限额、重复提交、并发与整批失败回滚，再单独评估真实样本和费用。详见[实施计划与验收记录](./docs/plans/PLAN_2026-12-13_任务快录与子任务、DeepSeek及天气体验.md)。
+
+## 功能地图
+
+| 页面 | 路径 | 常用操作 |
+|---|---|---|
+| 工作台总览 | `/` | 看重庆天气、今日任务、近七天趋势、专注与各模块摘要 |
+| 任务 | `/tasks` | 快录、拆分、重复、筛选、改期和收尾 |
+| 提醒 | `/reminders` | 查看到期事项、处理提醒 |
+| 我的项目 | `/projects` | 只读浏览知识库「门户口」，通过外部编辑入口修改源文档 |
+| 学习管理 | `/study` | 按考试组织目标、查看建议量与倒计时，把任务进度关联到目标 |
+| 番茄钟 | `/pomodoro` | 选择专注内容、关联任务、计时并记录时长 |
+| 今日热点 | `/hot` | 阅读日报、回看历史、定位来源、浏览热榜及保存速记 |
+| 灵感速记 | `/notes` | 记录、搜索、打标签与归档 |
+| 资料库 | `/papers` | 用文件夹组织论文，记录阅读状态和评分，导出 BibTeX |
+| 运动健康 | `/health` | 记录体重、睡眠、运动与习惯，查看热力图 |
+| 自我提升 | `/growth` | 跟踪行动和周趋势。已绑定行动的习惯统一在这里打卡 |
+| 今日复盘 | `/review` | 记录心情与评分，将明日计划转为待办 |
+| 我的 | `/settings` | 个人资料、主题、开场、通知、备份、安装和版本记录 |
+
+桌面按 `Ctrl + K` 打开命令面板，`Ctrl + ,` 打开设置。macOS 使用 ⌘ 代替 Ctrl。更多组合键见[快捷键表](./src/lib/hotkeys.ts)。
+
+### 山城天气与开场
+
+- 首页天气卡可以切换日期、查看逐小时气温与降水。详情包含八天预报、体感、湿度、阵风、紫外线以及 US AQI、PM2.5、PM10。整点的降水量对应此前一小时。空气质量和天气独立加载。
+- 预报固定使用重庆坐标和 `Asia/Shanghai` 时区。若要更换城市，需同时核对 [Vite 代理](./vite.config.ts)、[天气接口](./api/weather.ts)、[空气质量接口](./api/air-quality.ts) 和界面里的地名、时区、日照与场景设置。
+- 「我的 → 外观」可关闭山城天气动画，或选 1、2、3 秒，默认 2 秒，时长包含淡出。选项仅保存在本机。冷启动可点击或按 Esc 跳过。返回前台不重播，系统开启减弱动态时自动跳过开场。
+
+## 备份与恢复
+
+本地仓储使用 `localStorage`，业务数据按站点地址和浏览器用户配置隔离。切换协议、域名、端口或浏览器后可能看到空列表。**清除站点数据或更换设备前先导出。** 启用云端模式后会切换数据源，旧数据不会自动上传。
+
+1. 在原设备和原地址打开「我的 → 数据管理 → 导出备份」，妥善保管 `workbench-backup-YYYYMMDD.json`。
+2. 在目标环境核对登录账号和运行模式。如果目标已有数据，也先单独导出一份。
+3. 选择「导入恢复」，检查文件再确认。**导入会覆盖目标中的对应业务数据，无法直接撤销。** 完成后抽查任务、子任务、计划记录和复盘。
+
+[备份结构](./src/lib/db/types.ts)包含任务、计划、习惯与打卡、专注、考试、学习目标、速记、论文、文件夹、身体记录、复盘和成长行动共 13 类。账号凭证、通知通道、日报、项目源文档和设备外观偏好不在该 JSON 中。
+
+### 安装与离线使用
+
+在生产站点的「我的」页查看安装入口。iOS 可用 Safari 的分享菜单选择「添加到主屏幕」。首次联网加载后，[Service Worker](./src/sw.ts) 会预缓存应用资源。离线时可打开已缓存的界面、读写本地模式数据。云端写入、更新预报、生成日报和远程推送仍需网络。
+
+同源 API 的 GET 响应可能先显示缓存，再后台刷新，最多缓存 10 条、保留 1 小时。跨域图片最多 50 张、保留 30 天。个人设备上也请留意预报时间与登录账号，避免在共享浏览器中留存个人内容。
+
+## 云端部署
+
+只想本机使用可以跳过本节。若自行部署，先确认 Supabase、Vercel、GitHub Actions 和定时任务都指向自己的环境。**仓库保留了原部署的域名、知识库地址及项目摘要。启用定时任务前务必逐项替换。**
+
+### 1. 建库与登录
+
+1. 创建独立的 Supabase 项目，配置邮箱密码登录和站点地址。在 SQL Editor 确认目标库，由库所有者在场执行结构变更。
+2. 新库按文件名顺序执行 [supabase/migrations](./supabase/migrations/) 下的 **001 至 020，共 21 个 SQL 文件**。两个 002 都要执行，先 `002_add_folders.sql`，再 `002_subscriptions.sql`。`003_reminders.sql` 中有不可直接重复创建的策略。
+3. 已有库先备份并核对已执行文件，只补缺失项。018 记录各提醒通道的发送状态，019 增加每日计划快照，020 关联考试、学习目标、任务与专注记录。从已执行 020 的版本升级到 v1.40.0 无需新增迁移。
+4. 在应用注册或使用已有账号登录。若启用了邮箱验证，先完成验证。手机号是可选登录别名，解析别名依赖 `/api/resolve-phone`。按单用户场景管理注册入口。
+
+### 2. 部署应用
+
+- 将仓库根目录导入 Vercel，选择 Vite，安装命令 `npm ci`，构建命令 `npm run build`，产物目录 `dist`。保留根目录 [api/](./api/) 和 [vercel.json](./vercel.json)，后者负责 API 路径映射和前端路由回退。
+- 按下表设置环境变量，分开配置 Preview 和 Production。前端变量变更后重新构建。需要在开发机接入测试库时，将 [.env.example](./.env.example) 复制为 `.env.local`，填写两个测试库变量并重启 Vite。
+- 部署后检查首页、直接刷新 `/tasks`、登录态、保存一条测试任务后重新加载，以及 `/api/weather` 是否返回 JSON。只部署静态文件时，服务端功能不可用。
+
+### 3. 按需启用服务
+
+**项目镜像**　将 [服务端仓库名](./api/projects.ts) 和 [前端编辑链接](./src/modules/projects/shared.ts) 指向自己的知识库。项目按 `30-项目/<目录名>/<目录名> - 门户口.md` 组织，详情按目录名读取。工作台只展示镜像，编辑跳转到源仓库。公开列表、接口内置摘要和 [静态快照](./public/projects-status.json) 需单独检查，私有详情要求已登录。不要把私有正文放进公开快照。
+
+**提醒与推送**
+
+1. 用 `npx web-push generate-vapid-keys` 生成 Web Push 密钥对。按下表分别配置公钥和私钥，在「我的」通知设置中授权、订阅并测试。也可按需配置 Telegram 或 Server酱，测试会实际发送消息。
+2. 页面打开时，前端会在下一条计划提醒到期时重新检查。要在页面关闭时继续扫描，可用 [Supabase Cron 脚本](./supabase/cron/reminders-5m.sql)。先在执行副本里替换目标域名和 `<CRON_SECRET>`，再由库所有者配置 `pg_cron`、`pg_net`。脚本每 5 分钟向 `/api/cron-notify` 发送 POST。
+3. 脚本会把令牌写入数据库任务定义。若不接受这种保存方式，可改用受控的外部定时器或 Windows 任务计划，运行时从保密配置读取令牌并发送同一请求。不要提交填入真实令牌的脚本。
+4. [提醒工作流](./.github/workflows/reminders.yml) 每 20 分钟计划执行一次，实际调度可能延迟。先改工作流中的目标域名，再在 GitHub Actions 仓库 Secrets 添加与服务端一致的 `CRON_SECRET`。
+
+定时入口使用 `Authorization: Bearer <CRON_SECRET>`。可按 Cron 脚本末尾的 SQL 查看最近响应，200 表示请求成功，401 先检查密钥。登录用户的 `/api/check-reminders` 会触发扫描，`/api/test-notify` 返回各通道结果。超过 12 小时的历史提醒不再补发，其余按通道记录成功状态，失败的通道后续重试。
+
+**AI 日报**
+
+- 配置服务端模型密钥和日报归属账号。把 [日报工作流](./.github/workflows/digest.yml) 的 `BASE` 改成自己的 HTTPS 地址，再配置 GitHub Actions 的 `CRON_SECRET`。
+- 工作流每天北京时间 04:00 计划启动。先调用 `/api/digest-enrich` 抓取和摘要，等 30 秒再调用一次，等 10 秒后调用 `/api/digest-build` 编排日报。可在 Actions 手动运行「AI 日报」。
+- `GET /api/digest-selftest` 使用相同的定时令牌，可检查环境、数据库、归属用户、热榜、Telegram 和模型连通性。**配置密钥后，自检也可能发出计费的模型请求。** 生成日报会将相关资讯交给模型服务处理。只试用待办示例无需配置这些服务。
+
+## 环境变量
+
+`VITE_` 前缀的值会进入浏览器构建产物。服务角色密钥、模型密钥、知识库令牌、推送私钥和定时密钥只应保存在对应的服务端或任务密钥设置中。不要提交 `.env.local`、个人备份或真实凭据。
+
+| 变量 | 使用位置 | 用途与默认值 |
+|---|---|---|
+| `VITE_SUPABASE_URL`、`VITE_SUPABASE_ANON_KEY` | 浏览器和 API | 两者均有值才切换到云端模式。使用项目 URL 与匿名公钥，按用户配置行级安全策略 |
+| `SUPABASE_SERVICE_ROLE_KEY` | 服务端 | 手机号别名解析、定时扫描和日报等管理操作，可绕过 RLS |
+| `GITHUB_TOKEN` | 服务端 | 读取私有知识库，仅授予目标仓库所需的读取权限 |
+| `CRON_SECRET` | 服务端和定时调用方 | 提醒和日报的定时鉴权。轮换时同步更新 Vercel、Actions 与已启用的定时器 |
+| `VITE_VAPID_PUBLIC_KEY`、`VAPID_PRIVATE_KEY` | 公钥用于前后端，私钥仅服务端 | Web Push 的同一对密钥 |
+| `LLM_API_KEY` 或 `DEEPSEEK_API_KEY` | 服务端 | 日报模型密钥。优先读取前者，使用后者时请移除前者 |
+| `LLM_BASE_URL`、`LLM_MODEL` | 服务端 | 日报默认使用 `https://api.deepseek.com` 和 `deepseek-flash` |
+| `LLM_THINKING` | 服务端 | DeepSeek 思考模式默认关闭，设 `on` 开启。需关注输出截断和 token 用量 |
+| `DIGEST_USER_ID` | 服务端 | 建议指定实际登录账号的 UUID。未配置时取库内首个用户，可能导致日报归属错误 |
+| `DIGEST_ENRICH_LIMIT`、`DIGEST_CONCURRENCY` | 服务端 | 每轮摘要上限默认 35，并发默认 5 |
+| `DIGEST_PER_CATEGORY` | 服务端 | 普通分类默认最多 4 条 |
+| `DIGEST_FOCUS_CATEGORY`、`DIGEST_FOCUS_PER_CATEGORY` | 服务端 | 默认重点分类为「科技」，上限 12 条。分类留空可取消特殊配额 |
+| `DIGEST_BUDGET_MS` | 服务端 | 每轮处理预算默认 50000 毫秒。设为 0 时该轮只抓取入库 |
+| `TASK_AI_ENABLED`、`TASK_AI_USER_ID` | 构建与服务端开关，账号仅服务端 | 预留的待办分析配置。当前保持关闭，示例不依赖这两项 |
+
+## 开发与验证
+
+前端使用 React 19、TypeScript、Vite 8、React Router 7 和 Tailwind CSS v4。界面组件基于 Base UI 和 Lucide。TanStack Query 管理服务端状态，Zustand 管理应用状态。Workbox 通过 `injectManifest` 构建 PWA。
+
+```text
+src/
+  App.tsx          路由与页面入口
+  registry.ts      模块、导航和首页卡片定义
+  app/             应用布局、认证、命令面板、快速捕获、开场与主题
+  modules/         任务、学习、资讯、健康、成长、复盘、项目、提醒和设置
+  components/ui/   共用界面组件
+  lib/db/          业务类型、仓储接口、本地与云端实现
+  lib/             任务规则、计划统计、备份和天气等工具
+  sw.ts            离线导航、运行时缓存、推送通知
+api/               Vercel 函数，路由别名见 vercel.json
+supabase/          migrations 结构变更与 cron 定时任务
+tests/             Vitest 单元、组件和仓储契约测试
+e2e/               Playwright 浏览器流程
+scripts/           发版与体积检查
+docs/              调研、实施计划、验收和经验
+```
+
+新增页面先检查 [模块注册表](./src/registry.ts) 和 [应用入口](./src/App.tsx)。设置页单独注册，天气卡由首页单独布局。业务组件经模块 Hook 调用 [仓储接口](./src/lib/db/types.ts)，[数据入口](./src/lib/db/index.ts) 选择本地或 Supabase 实现。更改字段语义前先搜索全部消费方，并同步检查备份、统计和双仓储行为。
+
+按项目部署约定，`api/*.ts` 每个函数保持单文件，不做跨文件相对导入。私有接口校验用户身份并使用私有缓存策略。新增写入要防止重复提交。涉及数据库的改动先核对实际 SQL 约束，再在隔离库验证。
+
+### 本地命令
 
 ```bash
-node scripts/release.mjs --yes --title="..."   # 依次过 lint → test → build，任一失败自动回滚
+npm run lint
+npm test
+npm run build
+npm run check:bundle
+npx playwright install chromium
+npm run test:e2e
 ```
 
-几条特别的门禁：
+- 开发时可用 `npm run test:watch`。改任一仓储后运行 `npm test -- tests/repository-contract.test.ts`。Supabase 替身验证逻辑一致性，真实 RLS、SQL 约束、事务及并发仍需隔离库测试。
+- 浏览器测试使用本地模式和 Chromium。避免加载生产配置。在 PowerShell 中，若 5173 被其他应用占用，先执行 `$env:E2E_PORT='5419'`，再运行 `npm run test:e2e`。
+- 先构建再检查体积。当前[体积脚本](./scripts/check-bundle.mjs)的上限为首屏 Brotli 400 KB、全站原始 2500 KB、单个原始文件 800 KB。
+- [CI](./.github/workflows/ci.yml) 在推送到 main 或发起 PR 时运行代码检查、测试、构建、体积检查和浏览器测试。发版前按 [VERSIONING.md](./VERSIONING.md) 核对版本与标签，可先用 `node scripts/release.mjs --dry-run` 预览。纯文档变更不另发版本。
 
-- **体积体检**（`scripts/check-bundle.mjs`，2026-11-16 从「预算门禁」降级为「烟雾报警器」）：
-  - 只拦**灾难线**：首屏（brotli）> 400KB / 总量（raw）> 2500KB / 单 chunk > 800KB。正常加功能不会红。
-  - 每次构建打印真实数字：2026-11-16 实测 入口 306KB raw = **83KB brotli**（每次发版真正重下的）、
-    首屏 726KB = **192KB**、全站 1151KB = **324KB**、最大 chunk 306KB。
-  - 为什么降级：旧口径「总量 ≤ 1150KB」在 v1.31 之后只剩 1KB 余量，任何一次修复都会红——
-    它开始挡开发而不是挡事故；而且它把懒加载 chunk 与纯数据（changelog 42KB）也算进「体验」。
-    已安装 PWA 的 SW 预缓存全部 chunk，发版只重下变了的。历史上确实靠它挡过 recharts（-312KB），
-    但那次的问题是「进了关键路径」，不是「总量大」——现在这条仍由首屏线守着。
-- **双仓储契约测试**：改动任一仓储实现必须跑 `tests/repository-contract.test.ts`，同脚本双实现对比，防行为漂移。
-- **真机语义测试桩**：涉及平台能力（通知/权限/Service Worker）的测试桩模拟最严格真机行为（如构造器抛 `TypeError`），而不是理想语义。
+**v1.40.0 验收记录**　89 个测试文件共 828 项通过，Chromium 30 项通过。构建后 Brotli 入口 84 KB、首屏 204 KB、全站 368 KB。浏览器覆盖 320、375、768、1366 像素宽度。真实手机输入法、真机 PWA、真实待办模型和隔离库并发仍需单独验证。
 
-## 部署（Vercel + Supabase）
+## 常见问题
 
-1. **Supabase**：建项目，SQL Editor 按序执行 `supabase/migrations/` 全部迁移（001→018，002 编号重复系历史既成；全部幂等，可重复执行）。**升级到 v1.32 时注意顺序：先执行 018，再部署**——新代码读写 `wb_reminders.sent_channels`，缺列会让 cron / check 直接 500。
-2. **Web Push 密钥**：`npx web-push generate-vapid-keys` 生成密钥对。
-3. **Vercel**：导入仓库（框架预设 Vite，构建命令 `npm run build`），按下表配置环境变量。
-4. **定时提醒**：三层触发，缺一不可。
-
-   | 层 | 谁在跑 | 精度 | 说明 |
-   |---|---|---|---|
-   | ① 页面开着 | 前端 `useReminderTimer` | 准点 | 到「下一条提醒的计划时刻」自动重查 `/api/check-reminders`，服务端顺手生成+发送 |
-   | ② 外部定时（**主触发器**） | Supabase Cron（pg_cron + pg_net） | ~5 分钟 | 不用新账号，SQL 见 `supabase/cron/reminders-5m.sql` |
-   | ③ GitHub Actions 兜底 | `.github/workflows/reminders.yml` | **实测中位 199 分钟、最长 410 分钟** | 2026-10-15~19 的 25 次运行，没有一个间隔 ≤ 60 分钟 |
-
-   **② 怎么配**：把 `supabase/cron/reminders-5m.sql` 里的 `<CRON_SECRET>` 换成真值，在 Supabase → SQL Editor 整段跑一次。它建一个 `*/5 * * * *` 的 job，用 `net.http_post` 打 `/api/cron-notify`。
-   自检：等 1 分钟，执行 `select id, status_code, error_msg from net._http_response order by id desc limit 5;` —— 200 = 通了，401 = 密钥不对。
-   **为什么不用第三方 ping**：cron-job.org 这类服务的注册在部分网络下走不通（本项目就卡过）；Vercel Cron 的 Hobby 档只允许**每天一次**且按小时精度（±59 分钟），做不了分钟级提醒。Supabase Cron 跑在自己库里，没有这两类问题。
-   **备选（当 Supabase Cron 不可用时）**：本机 Windows 任务计划每 5 分钟调一次同一接口——
-   `schtasks /Create /SC MINUTE /MO 5 /TN wb-reminders /TR "curl -s -X POST -H \"Authorization: Bearer <CRON_SECRET>\" https://<你的域名>/api/cron-notify"`。缺点是电脑关机时这一层不工作（此时仍有 ① 和 ③）。
-
-   **迟到不会丢**（v1.32）：新建提醒只有在「已过期超过 12 小时」时才标记为历史、不补发；其余一律补发，并在文案里注明「（补发）」。送达按通道记账（`wb_reminders.sent_channels`），成功的通道不重发、失败的下一轮只补它自己。
-
-   辅助入口：`/api/check-reminders`（用户 JWT，返回提醒 + `scannedAt`）、`/api/test-notify`（用户 JWT，返回**逐通道**结果 `results[]`）。
-5. **AI 日报**（v1.27，需先执行迁移 015 + 016）：外部定时器每天两次——**仓库里已经配好了 `.github/workflows/digest.yml`**：每天北京时间 **04:00** 由一个 GitHub Actions job 依次跑「抓取 → 等 30 秒 → 再抓一次 → 编排日报」。（三步放在**同一个 job**里，顺序是确定的；拆成三个独立定时任务的话，各自的调度延迟会把 build 排到 enrich 前面。）手动触发：Actions 页面选「AI 日报」→ Run workflow。两条命令分别是 `GET /api/digest-enrich`（抓取 → 落库 → 逐条 AI 摘要 → 事件聚簇）与 `GET /api/digest-build`（编排当日日报），均 Bearer `CRON_SECRET`。**为什么是 04:00 而不是 06:00**：GitHub 的计划任务不保证准时（首次实测排 06:00、实际 07:57 才跑，晚近 2 小时），提前 2 小时起跑，用户起床时才真的看得到——生成得早没有副作用，晚才有。**时间排在 DeepSeek 空闲时段**（高峰 = 北京周一至周五 9:00–12:00 / 14:00–18:00，其余半价）。详见 [docs/plans/PLAN_V127_AI日报接入.md](./docs/plans/PLAN_V127_AI日报接入.md)。
-
-   **上线前先跑一次自检**：`GET /api/digest-selftest`（同样 Bearer `CRON_SECRET`）会逐项探测环境变量 / 4 张表 / 归属用户（含用户总数与来源）/ Telegram / 热榜抓取 / 模型连通，任何一项失败都不影响其余项，一次调用就能定位「到底哪儿没配好」。**只报有没有与长度，不回显任何密钥。**
-
-### 环境变量
-
-| 变量 | 用在 | 说明 |
-|---|---|---|
-| `VITE_SUPABASE_URL` | 前端 + API | Supabase 项目地址 |
-| `VITE_SUPABASE_ANON_KEY` | 前端 + API | 匿名 key（会打进前端包，安全性由 RLS 保证） |
-| `SUPABASE_SERVICE_ROLE_KEY` | 仅 API | 定时提醒扫描使用，绕过 RLS，绝不暴露给前端 |
-| `GITHUB_TOKEN` | 仅 API | 读取私有知识库仓库「门户口」文档（项目页只读镜像） |
-| `CRON_SECRET` | 仅 API | 定时入口 Bearer 鉴权 |
-| `VITE_VAPID_PUBLIC_KEY` | 前端 | Web Push 公钥 |
-| `VAPID_PRIVATE_KEY` | 仅 API | Web Push 私钥 |
-| `LLM_API_KEY` | 仅 API | AI 日报的模型 Key（缺省回落到 `DEEPSEEK_API_KEY`） |
-| `LLM_MODEL` | 仅 API | 默认 `deepseek-flash`。**写在环境变量里不要硬编码**——模型名会变 |
-| `LLM_BASE_URL` | 仅 API | 默认 `https://api.deepseek.com`；任何 OpenAI 兼容端点都可以，换供应商只改这一个 |
-| `LLM_THINKING` | 仅 API | 默认**不发思考**（仅对 DeepSeek 端点生效）；设 `on` 可打开思考模式。**为什么默认关**：DeepSeek 的思考 token 计入 `max_tokens`，线上实测 18 条真实标题的日报请求在 2000 额度里被 reasoning 吃掉 1925，正文只剩 100 出头 → `finish_reason=length` → JSON 截断；而逐条摘要那条路径**不报错**，只会静默套用兜底值、让摘要质量悄悄变差。关掉后不再产生 reasoning token，实测快 2~4 倍 |
-| `DIGEST_USER_ID` | 仅 API | AI 日报归属用户。**没配就取「库里的第一个用户」——多用户时它未必是你在应用里登录的那个**：日报会写到你看不到的账号下，前端被 RLS 过滤后只显示「还没有日报」，而库里明明有那一行。自检会报出用户总数与来源，多用户且未配置时直接告警 |
-| `DIGEST_ENRICH_LIMIT` | 仅 API | 单次最多处理多少条（默认 35）。**这是成本闸门** |
-| `DIGEST_CONCURRENCY` | 仅 API | 逐条摘要的并发数（默认 5） |
-| `DIGEST_PER_CATEGORY` | 仅 API | 日报里**非重点分类**每类最多几条（默认 4） |
-| `DIGEST_FOCUS_CATEGORY` | 仅 API | 重点分类（默认 `科技`），它用下面那个更宽的配额。设成别的分类名可改焦点 |
-| `DIGEST_FOCUS_PER_CATEGORY` | 仅 API | **重点分类**每类最多几条（默认 12）。热榜约 85% 是科技/AI，统一按 4 条切的话砍掉的正好是最想看的那块 |
-| `DIGEST_BUDGET_MS` | 仅 API | 单次 enrich 的时间预算（默认 50000 ≈ 50 秒）。**抓取结束后按「剩余」时间 60/40 拆：摘要 60%、事件聚簇 40%**——否则摘要吃满预算后聚簇颗粒无收，日报会是空的。**超预算的条目会放回 pending，下次调用接着跑**；Vercel 函数超时限制紧时调小它；设为 0 等于「只抓取落库、不做 AI 处理」。默认值依据：线上自检实测 12.4 秒返回，其中 `/api/hot` 抓 25 个源约占 11 秒（固定开销），20 秒预算下留给模型的时间不到 1 秒 |
-
-未配置 Supabase 变量时应用自动降级为纯本地模式——CI 的全部测试就是在无云端环境下跑的。
-
-## 目录结构
-
-```
-├── api/                    # Vercel Serverless Functions（单文件约束）：auth / hot / projects / reminders / weather / air-quality / digest
-├── e2e/                    # Playwright 冒烟测试
-├── scripts/                # release.mjs 发版 · check-bundle.mjs 体积门禁
-├── supabase/migrations/    # 001–018 幂等 SQL 迁移
-├── src/
-│   ├── app/                # 应用壳层：布局导航 / 首页 / 主题 / 认证 / 命令面板 / 快速捕获 / 全局状态
-│   ├── registry.ts         # 模块注册表（路由 + 侧边栏 + 底部 Tab + 首页卡片）
-│   ├── modules/            # 业务模块：overview / study / growth / health / review / news / projects / reminders / me
-│   ├── lib/db/             # 仓储层：types.ts（模型+接口）· local-repository.ts · supabase-repository.ts
-│   ├── lib/                # 纯函数工具（stats / heatmap / backup / pomodoro / weather …）
-│   ├── components/ui/      # shadcn 风格组件（base-ui 底座）
-│   └── sw.ts               # Service Worker：预缓存 / 运行时缓存 / Web Push / 离线回退
-└── tests/                  # vitest：组件测试 + 纯函数测试 + 双仓储契约测试
-```
-
-## 设计原则
-
-1. **稳定 > 完美，实用 > 花架子**——判断一切取舍的准绳。
-2. **体积只盯关键路径**——只有会进入口 chunk 的依赖才需要掂量；懒加载页面里的成熟库放心用。
-3. **最简实现**——不加兼容层、不做预防性抽象；**架构决策往长了做**——不留「先这样以后再换」。
-4. **优先成熟库**，动手前先翻已有依赖；新功能先调研成熟产品的已验证模式。
-5. **增量生长**——先跑通最小端到端版本，绝不为了未完成的复杂度拆掉能跑的东西。
-
-完整的工程约定（含面向编码 agent 的硬性规则与避坑清单）见 [AGENTS.md](./AGENTS.md)。
-
-## 版本
-
-语义化版本：`feat` → minor / `fix` → patch / 破坏性 → major，`docs` / `chore` / `refactor` 不发版。更新日志见 [src/app/changelog.ts](./src/app/changelog.ts)（应用内「我的 → 关于」同步展示），判级规则与发版 checklist 见 [VERSIONING.md](./VERSIONING.md)。
-
-## 文档索引
-
-| 文档 | 内容 |
+| 现象 | 先检查 |
 |---|---|
-| [AGENTS.md](./AGENTS.md) | 工程宪法：硬性约定、避坑清单、协作 SOP |
-| [VERSIONING.md](./VERSIONING.md) | 版本判级表 + 发版 checklist |
-| [docs/plans/](./docs/plans/) | 历次调研与实施计划归档 |
-| [经验总结-审查核实与功能迭代执行.md](./经验总结-审查核实与功能迭代执行.md) | 跨版本踩坑与排障复盘（十四节） |
+| 刷新后任务列表变空 | 核对浏览器配置、站点地址、端口、云端变量和当前账号。先回原地址导出，避免直接清除站点数据 |
+| 标签变成标题的一部分 | 确认正在新建，未选「按原文保存」。前置标签后加空格，数字编号和链接片段会按原文保留 |
+| 加了焦点却没出现在今天 | 星标不更改计划日。在焦点筛选查看，或显式将日期改为今天 |
+| 快录里找不到 AI 整理 | 真实入口关闭。去「我的 → 每日待办」体验示例，实际任务可用「拆成子任务」 |
+| 本机接口返回 HTML 或 404 | 核对是否只启动了 Vite。生产环境再检查 Vercel 函数和路径重写 |
+| 日报显示为空 | 核对时区、工作流记录、账号归属、模型配置和 015、016 迁移。注意自检可能产生费用 |
+| 已部署却仍看到旧界面 | 先看「我的」中的版本和目标提交的部署状态。回到前台不会触发完整页面加载，联网重新加载后再核对 |
 
-## 说明
+## 相关文档
 
-本项目为个人自用的单用户应用，不提供多租户与权限体系，代码与文档仅供学习交流。应用不含任何遥测统计：数据要么在你的浏览器里（本地模式），要么在你自己的 Supabase 项目里（云端模式）。
+[工程约定](./AGENTS.md) · [版本制度](./VERSIONING.md) · [调研和计划](./docs/plans/) · [项目经验](./docs/lessons-learned.md) · [审查与迭代复盘](./经验总结-审查核实与功能迭代执行.md)
+
+本项目面向个人使用，代码与文档供学习交流。自行部署时，请先检查项目摘要、服务地址、账号权限和第三方数据流向。
