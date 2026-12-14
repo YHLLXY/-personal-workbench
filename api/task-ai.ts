@@ -31,6 +31,7 @@ function object(x: unknown): x is Record<string,unknown> {
 export function validateAnalysis(raw: unknown, text: string) {
   if (!object(raw) || !Array.isArray(raw.items) || raw.items.length > 12 || typeof raw.ordered !== 'boolean' ||
     !list(raw.ignored, 40, 3000) || !raw.ignored.every(s => text.includes(s)) || Object.keys(raw).some(k => !['items','ignored','ordered'].includes(k))) return null
+  const quotes = [...text.matchAll(/“[^”]*”|「[^」]*」|‘[^’]*’|"[^"]*"/gu)]
   let suggested = false
   const items = []
   for (const it of raw.items) {
@@ -40,12 +41,19 @@ export function validateAnalysis(raw: unknown, text: string) {
       !line(it.priority,6) || !['high','medium','low'].includes(it.priority) ||
       !line(it.focus,8) || !['explicit','suggest','none'].includes(it.focus) ||
       !list(it.tags,12,40) || !list(it.steps,12,200)) return null
-    const denied = /不(?:要|用|必|再|是)?(?:设为|设置为|设成|作为|标为|列为|标记为|加)?[ #＃]*焦点|(?:取消|别设为|别标为)[ #＃]*焦点/.test(it.evidence)
+    const denial = /不(?:要|用|必|再|是)?(?:设为|设置为|设成|作为|标为|列为|标记为|加)?[ #＃]*焦点|(?:取消|别设为|别标为)[ #＃]*焦点/
+    // 证据可能只截到 #焦点。紧跟的撤销说明和引文也必须约束前端的井号解析。
+    const start = text.indexOf(it.evidence)
+    const end = start+it.evidence.length
+    const tail = text.slice(end)
+    const revoked = /^[\s，,]*(?:但(?:是)?|不过|其实)?\s*/.exec(tail)?.[0].length ?? 0
+    const quoted = quotes.some(q=>q[0].includes('焦点') && q.index < end && q.index+q[0].length > start)
+    const denied = denial.test(it.evidence) || denial.exec(tail.slice(revoked))?.index === 0 || quoted
     const explicit = /[#＃]焦点|(?:设为|设成|作为|列为|标为|是|我的)焦点|焦点任务/.test(it.evidence) && !/不.{0,5}焦点|取消焦点/.test(it.evidence)
     const focus = denied ? 'none' : it.focus === 'explicit' && explicit ? 'explicit' : it.focus !== 'none' && !suggested ? 'suggest' : 'none'
     if (focus === 'suggest') suggested = true
     items.push({title:it.title.trim(), date:it.date, time:it.time, someday:it.someday, uncertain:it.uncertain,
-      priority:it.priority, focus, tags:it.tags, steps:it.steps, evidence:it.evidence})
+      priority:it.priority, focus, ...(denied ? {focusBlocked:true} : {}), tags:it.tags, steps:it.steps, evidence:it.evidence})
   }
   return { items, ignored: raw.ignored, ordered: raw.ordered }
 }

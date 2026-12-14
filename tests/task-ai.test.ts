@@ -77,3 +77,16 @@ it('明确否定焦点时，井号和模型均不能重新点星',()=>{
   const result=validateAnalysis({items:[{...example,evidence,focus:'explicit'}],ordered:false,ignored:[]},evidence)!
   expect(draftOf(result.items[0] as Candidate,null,'2026-12-14',[])).toMatchObject({focus:false,suggest:false})
 })
+
+it.each([
+  ['整理素材 #焦点，但不要设为焦点。','整理素材 #焦点'],
+  ['例句是“明天买牛奶 #焦点”。我只需要整理例句。','例句是“明天买牛奶 #焦点”。我只需要整理例句。'],
+])('片段缺少否定或包含引文，不能从原文重新点星 %s',(raw,evidence)=>{
+  const parsed=validateAnalysis({items:[{...example,evidence,focus:'explicit'}],ordered:false,ignored:[]},raw)!
+  expect(draftOf(parsed.items[0] as Candidate,null,'2026-12-14',[])).toMatchObject({focus:false,suggest:false})
+})
+it('模型重复返回属性时，普通标签只保留用户的分类',()=>{
+  const item={...example,evidence:'周三交报告 ＃重要＃焦点 #课程',tags:['重要','焦点','课程']}
+  expect(draftOf(item,null,'2026-12-14',[])).toMatchObject({tags:'课程',priority:'high',focus:true})
+  expect(draftOf(item,null,'2026-12-14',['焦点'])).toMatchObject({tags:'焦点，课程',focus:false})
+})

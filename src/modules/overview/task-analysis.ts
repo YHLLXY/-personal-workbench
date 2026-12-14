@@ -1,9 +1,10 @@
 import { genId, todayStr, type Task, type TaskInput } from '@/lib/db/types'
 import { getSupabaseClient } from '@/lib/db/supabase-client'
-import { parseQuickTask, normalizeTags } from './task-planning'
+import { attributes, parseQuickTask, normalizeTags } from './task-planning'
 
 export interface Candidate {
   title:string; date:string|null; time:string|null; someday:boolean; uncertain:boolean
+  focusBlocked?:boolean
   priority:Task['priority']; focus:'none'|'explicit'|'suggest'; tags:string[]; steps:string[]; evidence:string
 }
 export interface Analysis { items:Candidate[]; ignored:string[]; ordered:boolean }
@@ -18,7 +19,7 @@ export async function analyze(body: object, signal: AbortSignal) {
     authorization:'Bearer '+session.access_token,'Content-Type':'application/json',
   },body:JSON.stringify(body)})
   const result = await r.json().catch(()=>null)
-  if (!r.ok || !result) throw new Error(r.status===429 ? '已达分析限额，每分钟 5 次、每天 30 次' :
+  if (!r.ok || !result) throw new Error(r.status===429 ? '已达分析限额，最近 60 秒最多 5 次、24 小时最多 30 次' :
     r.status===503 ? '待办 AI 尚未启用' : result?.error==='overflow' || result?.error==='incomplete' ? '内容过多，请分段整理' : '整理未完成，原文已保留')
   return result
 }
@@ -30,12 +31,13 @@ export function analysisRequest(text:string,selected:string|null) {
 }
 
 export function draftOf(item:Candidate, selected:string|null,today:string,asTags:string[]):Draft {
-  const denied = /不(?:要|用|必|再|是)?(?:设为|设置为|设成|作为|标为|列为|标记为|加)?[ #＃]*焦点|(?:取消|别设为|别标为)[ #＃]*焦点/.test(item.evidence)
+  const denied = item.focusBlocked === true || /不(?:要|用|必|再|是)?(?:设为|设置为|设成|作为|标为|列为|标记为|加)?[ #＃]*焦点|(?:取消|别设为|别标为)[ #＃]*焦点/.test(item.evidence)
   const attrs = parseQuickTask(item.evidence,today,null,false,asTags)
   const date = item.someday || item.uncertain ? null : item.date ?? selected ?? (item.time ? today : null)
+  const tags = normalizeTags([...item.tags,...(attrs.tags ?? [])].join('，')).filter(t=>!attributes.includes(t)||asTags.includes(t))
   return {...item,id:genId(),date,enabled:true, inherited:!!date && !item.date, priority:attrs.priority ?? item.priority,
     focus:!denied && (attrs.focus === true || (item.focus === 'explicit' && !asTags.includes('焦点'))), suggest:!denied && item.focus === 'suggest',
-    steps:item.steps.join('\n'), tags:normalizeTags([...item.tags,...(attrs.tags ?? [])].join('，')).join('，')}
+    steps:item.steps.join('\n'), tags:tags.join('，')}
 }
 
 export function draftTask(d:Draft): TaskInput {
