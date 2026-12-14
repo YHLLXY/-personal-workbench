@@ -12,8 +12,8 @@ import { taskKeys } from './api'
 import { attributes, markers } from './task-planning'
 import { analyze, analysisRequest, draftOf, draftTask, type Analysis, type Draft } from './task-analysis'
 
-export default function TaskReview({raw,asTags,initial,close,onSaved,demo}:{
-  raw:string; asTags:string[]; initial:string|null; close:()=>void; onSaved:(date:string|null)=>void; demo?:Analysis
+export default function TaskReview({raw,asTags,initial,close,onSaved,demo,scope}:{
+  raw:string; asTags:string[]; initial:string|null; close:()=>void; onSaved:(date:string|null)=>void; demo?:Analysis; scope?:string
 }) {
   const qc = useQueryClient()
   const confirm = useConfirm()
@@ -68,21 +68,43 @@ export default function TaskReview({raw,asTags,initial,close,onSaved,demo}:{
     setDrafts([...drafts.slice(0,i),{...d,steps:''}, ...extra,...drafts.slice(i+1)])
   }
   async function save() {
-    if (demo || lock.current || !selected.length || saved) return
+    if (demo || !scope || lock.current || !selected.length || saved) return
     lock.current = true
     const batch = frozen ?? {key:crypto.randomUUID(), createdAt:new Date().toISOString(),inputs}
     try {
       setError('')
       try { batchRows(batch) } catch { setError('请检查日期、标题、标签或数量，最多 12 项，每项 12 步'); return }
-      setFrozen(batch)
+      if (frozen) {
+        const ids=await repository.taskBatchReceipt(batch.key)
+        if (ids) {
+          await qc.invalidateQueries({queryKey:taskKeys.all})
+          close()
+          return
+        }
+      } else {
+        try {
+          if (sessionStorage.getItem(scope)) { close(); return }
+          sessionStorage.setItem(scope,batch.key)
+        } catch { setError('浏览器无法记录批次号，本次未提交。请允许会话存储。'); return }
+        setFrozen(batch)
+      }
       const tasks = await write.mutateAsync(batch)
+      sessionStorage.removeItem(scope)
       setSaved(tasks)
-    } catch { setError('未收到完整保存回执。请用原批次重试，不会再次调用模型。') }
+    } catch (e) {
+      const code=(e as {code?:string})?.code
+      const reason=(e as {message?:string})?.message
+      if (!frozen && (code==='42501'||code==='22008'||(code==='P0001' && reason?.startsWith('invalid ')))) {
+        sessionStorage.removeItem(scope)
+        setFrozen(undefined)
+        setError(code==='42501'?'当前账号无批量创建权限。':'校验未通过，请修改后再提交。')
+      } else setError('暂未确认是否已保存。重试会先核对回执，仅在未查到时重发原批次，不会再次调用模型。')
+    }
     finally { lock.current=false }
   }
   const invalid = !selected.length || selected.some(d=>!d.title.trim() || d.uncertain) || selected.length>12
   function dismiss() {
-    if (write.isPending) return
+    if (write.isPending || lock.current) return
     active.current?.abort()
     if (saved) onSaved(saved[0].dueDate)
     else close()

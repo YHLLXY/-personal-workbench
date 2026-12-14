@@ -1,4 +1,4 @@
-import { batchRows, type TaskBatch } from './task-batch'
+import { batchRows, receiptIds, type TaskBatch } from './task-batch'
 import { applyTaskPatch, taskCompletionTime, bakeTaskSort, genId, type PlanItem, type PlanItemInput, type WorkbenchRepository, type Task, type TaskInput, type Habit, type HabitLog, type FocusSession, type Exam, type ExamInput, type Note, type Paper, type HealthLog, type HealthLogInput, type Review, type StudyGoal, type StudyGoalInput, type Folder, type FolderInput, type BackupTables, type Subscriptions, type Reminder, type PushSubscriptionRow, type ChannelConfigs, type GrowthAction, type GrowthActionInput, type DailyReport, todayStr } from './types'
 import { assertNoCycle } from './folder-tree'
 import { trimPlanItems } from '../day-plan'
@@ -36,15 +36,34 @@ export class LocalRepository implements WorkbenchRepository {
     if (bake) write('tasks', tasks)
     return tasks.sort((a, b) => b.sort - a.sort) // 与云端 listTasks .order('sort', {ascending:false}) 对齐
   }
+  async taskBatchReceipt(key:string) {
+    return receiptIds(key,JSON.parse(localStorage.getItem(PREFIX+'receipt:'+key) ?? 'null'))
+  }
   async createTaskBatch(batch: TaskBatch) {
     const rows = batchRows(batch)
-    const existing = read<Task>('tasks')
-    const previous = existing.filter(t => t.id.startsWith(batch.key+'-'))
-    if (previous.length) {
-      if (JSON.stringify(previous) !== JSON.stringify(rows)) throw new Error('批次已变化')
-      return previous
+    const bytes = new TextEncoder().encode(JSON.stringify(rows))
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).join('.')
+    const key = PREFIX+'receipt:'+batch.key
+    const prior = JSON.parse(localStorage.getItem(key) ?? 'null')
+    if (receiptIds(batch.key,prior)) {
+      if (prior.digest !== digest) throw new Error('批次已变化')
+      return rows
     }
-    write('tasks', [...rows,...existing])
+    // 备份只含任务。仅精确匹配相同批次行，禁止前缀碰撞。
+    const raw = localStorage.getItem(PREFIX+'tasks')
+    const existing:Task[] = JSON.parse(raw ?? '[]')
+    const previous = existing.filter(t=>t.id.startsWith(batch.key+'-') && /^\d+$/.test(t.id.slice(batch.key.length+1)))
+    if (previous.length && JSON.stringify(previous)!==JSON.stringify(rows)) throw new Error('批次已变化')
+    if (!previous.length) write('tasks',[...rows,...existing])
+    try {
+      localStorage.setItem(key,JSON.stringify({status:'created',ids:rows.map(r=>r.id),digest}))
+    } catch (err) {
+      if (!previous.length) {
+        if (raw===null) localStorage.removeItem(PREFIX+'tasks')
+        else localStorage.setItem(PREFIX+'tasks',raw)
+      }
+      throw err
+    }
     return rows
   }
   async createTask(input: TaskInput) {

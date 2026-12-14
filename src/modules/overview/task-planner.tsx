@@ -3,6 +3,8 @@ import { ArrowUp, CalendarDays, CornerDownLeft, Plus, ListTree } from 'lucide-re
 import { genId } from '@/lib/db/types'
 import { isCloudMode } from '@/lib/db'
 import { useQuery } from '@tanstack/react-query'
+import { useAuth } from '@/app/auth'
+import { PendingReceipt } from './pending-receipt'
 import { analyze } from './task-analysis'
 import { toast } from 'sonner'
 import { dayLabel } from '@/lib/day-plan'
@@ -18,11 +20,24 @@ const TaskReview = lazy(() => import('./task-review'))
 export function QuickTask({ today, initial, onSaved }: {
   today: string; initial: string | null; onSaved: (date: string | null) => void
 }) {
+  const {user}=useAuth()
+  const scope=isCloudMode && user?.id ? 'wb:pending:'+import.meta.env.VITE_SUPABASE_URL+':'+user.id : ''
+  return <ScopedQuickTask key={scope} {...{today,initial,onSaved,scope}}/>
+}
+
+function ScopedQuickTask({today,initial,onSaved,scope}:{
+  today:string; initial:string|null; onSaved:(date:string|null)=>void; scope:string
+}) {
+  function readPending(){
+    try { return scope ? sessionStorage.getItem(scope) : null } catch { return null }
+  }
+  const [pending,setPending]=useState(readPending)
+  const enabled=!!scope && import.meta.env.TASK_AI_ENABLED === true
   const { create } = useTaskMutations()
   const s = useCapture(today, initial)
   const { raw, task } = s
   const [review, setReview] = useState(false)
-  const ready = useQuery({ queryKey:['task-ai-enabled'], enabled:isCloudMode && import.meta.env.TASK_AI_ENABLED === true, staleTime:300000,
+  const ready = useQuery({ queryKey:['task-ai-enabled',scope], enabled, staleTime:300000,
     retry:false, queryFn:async ({signal}) => (await analyze({check:true},signal)).enabled === true })
   const lines = task.title.split(/\n/).map(l=>l.trim()).filter(Boolean)
   const [split, setSplit] = useState(false)
@@ -67,13 +82,17 @@ export function QuickTask({ today, initial, onSaved }: {
           <button type="button" disabled={create.isPending || !task.title} className="h-11 inline-flex items-center gap-1 hover:underline disabled:opacity-50" onClick={() => setSplit(true)}>
             <ListTree className="size-4 text-primary"/>拆成子任务
           </button>
-          {isCloudMode && ready.data && !s.literal && <button type="button" className="min-h-11 font-medium" disabled={create.isPending || !raw.trim()} onClick={() => setReview(true)}>AI 整理 · DeepSeek</button>}
+          {enabled && !pending && ready.data && !s.literal && <button type="button" className="min-h-11 font-medium" disabled={create.isPending || !raw.trim()} onClick={() => setReview(true)}>AI 整理 · DeepSeek</button>}
           {long && <button type="submit" disabled={create.isPending || !task.title} className="ml-auto h-11">保存为一条</button>}
         </div>
       </div>}
     </form>
+    {pending && <PendingReceipt scope={scope} batchKey={pending} finish={()=>{
+      if (sessionStorage.getItem(scope)===pending) sessionStorage.removeItem(scope)
+      setPending(readPending())
+    }}/>}
     {review && <Suspense fallback={<p role="status">正在打开整理预览…</p>}>
-      <TaskReview key={raw} raw={raw} asTags={s.asTags} initial={initial} close={() => setReview(false)}
+      <TaskReview key={raw} scope={scope} raw={raw} asTags={s.asTags} initial={initial} close={() => {setReview(false); setPending(readPending())}}
         onSaved={date => { setReview(false); s.change(''); onSaved(date) }}/>
     </Suspense>}
     <TaskDialog open={split} onOpenChange={setSplit} initialDate={task.dueDate} seed={lines.length < 2 ? task : { ...task, title:lines[0], checklist:lines.slice(1).map(text=>({id:genId(),text,done:false})) }}

@@ -40,8 +40,9 @@ export function validateAnalysis(raw: unknown, text: string) {
       !line(it.priority,6) || !['high','medium','low'].includes(it.priority) ||
       !line(it.focus,8) || !['explicit','suggest','none'].includes(it.focus) ||
       !list(it.tags,12,40) || !list(it.steps,12,200)) return null
+    const denied = /不(?:要|用|必|再|是)?(?:设为|设置为|设成|作为|标为|列为|标记为|加)?[ #＃]*焦点|(?:取消|别设为|别标为)[ #＃]*焦点/.test(it.evidence)
     const explicit = /[#＃]焦点|(?:设为|设成|作为|列为|标为|是|我的)焦点|焦点任务/.test(it.evidence) && !/不.{0,5}焦点|取消焦点/.test(it.evidence)
-    const focus = it.focus === 'explicit' && explicit ? 'explicit' : it.focus !== 'none' && !suggested ? 'suggest' : 'none'
+    const focus = denied ? 'none' : it.focus === 'explicit' && explicit ? 'explicit' : it.focus !== 'none' && !suggested ? 'suggest' : 'none'
     if (focus === 'suggest') suggested = true
     items.push({title:it.title.trim(), date:it.date, time:it.time, someday:it.someday, uncertain:it.uncertain,
       priority:it.priority, focus, tags:it.tags, steps:it.steps, evidence:it.evidence})

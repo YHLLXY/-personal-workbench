@@ -4,7 +4,7 @@ import { isCloudMode } from '../lib/db'
 import { getSupabaseClient } from '../lib/db/supabase-client'
 import { AVATAR_COLORS, getLocalProfile, setLocalProfile, type Profile } from '../lib/profile'
 
-export interface AuthUser { email: string; nickname: string; avatarColor: string }
+export interface AuthUser { id?: string; email: string; nickname: string; avatarColor: string }
 export interface AuthState {
   user: AuthUser | null
   loading: boolean
@@ -23,11 +23,12 @@ export const useAuth = () => useContext(AuthContext)
 
 /** 会话用户 -> AuthUser（云模式读 user_metadata；缺省回落默认资料） */
 function userFromSession(
-  user: { email?: string | null; user_metadata?: Record<string, unknown> } | null | undefined,
+  user: { id?:string; email?: string | null; user_metadata?: Record<string, unknown> } | null | undefined,
 ): AuthUser | null {
   if (!user) return null
   const meta = user.user_metadata
   return {
+    id: user.id,
     email: user.email ?? '',
     nickname: typeof meta?.nickname === 'string' ? meta.nickname : '',
     avatarColor: typeof meta?.avatarColor === 'string' ? meta.avatarColor : defaultProfile.avatarColor,

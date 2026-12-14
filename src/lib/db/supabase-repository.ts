@@ -1,4 +1,4 @@
-import { batchRows, type TaskBatch } from './task-batch'
+import { batchRows, receiptIds, type TaskBatch } from './task-batch'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getSupabaseClient } from './supabase-client'
 import { taskCompletionTime, bakeTaskSort, genId, type PlanItem, type PlanItemInput, type WorkbenchRepository, type Task, type TaskInput, type TaskRepeat, type ChecklistItem, type Habit, type HabitLog, type FocusSession, type Exam, type ExamInput, type Note, type Paper, type HealthLog, type HealthLogInput, type Review, type StudyGoal, type StudyGoalInput, type Folder, type FolderInput, type BackupTables, type Subscriptions, type Reminder, type PushSubscriptionRow, type ChannelConfigs, type ReminderKind, type GrowthAction, type GrowthActionInput, type DailyReport, type DailyReportSection } from './types'
@@ -141,6 +141,11 @@ export class SupabaseRepository implements WorkbenchRepository {
   get client() { return this.sb }
 
   async listTasks() { const { data, error } = await this.sb.from('wb_tasks').select('*').order('sort', { ascending: false }); if (error) throw error; return (data ?? []).map(taskFromRow) }
+  async taskBatchReceipt(key:string) {
+    const {data,error} = await this.sb.rpc('wb_task_batch_receipt',{p_request:key})
+    if (error) throw error
+    return receiptIds(key,data)
+  }
   async createTaskBatch(batch: TaskBatch) {
     const rows = batchRows(batch)
     const {data,error} = await this.sb.rpc('wb_create_task_batch', {

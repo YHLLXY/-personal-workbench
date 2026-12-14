@@ -23,3 +23,11 @@ export function batchRows({key,createdAt,inputs}: TaskBatch): Task[] {
       goalId:null, progressAmount:null, checklist:steps.map((s,j)=>({ id:key+'-'+i+'-'+j,text:s.text.trim(),done:false })) }
   })
 }
+
+export function receiptIds(key:string, result:unknown):string[] | null {
+  if (result === null) return null
+  const r = result as {status?:unknown; ids?:unknown}
+  if (r?.status !== 'created' || !Array.isArray(r.ids) || !r.ids.length || r.ids.length>12 ||
+    r.ids.some((id,i)=>id!==key+'-'+i)) throw new Error('批次回执异常')
+  return r.ids
+}

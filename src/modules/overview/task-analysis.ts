@@ -30,10 +30,11 @@ export function analysisRequest(text:string,selected:string|null) {
 }
 
 export function draftOf(item:Candidate, selected:string|null,today:string,asTags:string[]):Draft {
+  const denied = /不(?:要|用|必|再|是)?(?:设为|设置为|设成|作为|标为|列为|标记为|加)?[ #＃]*焦点|(?:取消|别设为|别标为)[ #＃]*焦点/.test(item.evidence)
   const attrs = parseQuickTask(item.evidence,today,null,false,asTags)
   const date = item.someday || item.uncertain ? null : item.date ?? selected ?? (item.time ? today : null)
   return {...item,id:genId(),date,enabled:true, inherited:!!date && !item.date, priority:attrs.priority ?? item.priority,
-    focus:attrs.focus === true || (item.focus === 'explicit' && !asTags.includes('焦点')), suggest:item.focus === 'suggest',
+    focus:!denied && (attrs.focus === true || (item.focus === 'explicit' && !asTags.includes('焦点'))), suggest:!denied && item.focus === 'suggest',
     steps:item.steps.join('\n'), tags:normalizeTags([...item.tags,...(attrs.tags ?? [])].join('，')).join('，')}
 }
 

@@ -190,6 +190,7 @@ export interface ChannelConfigs { serverchanKey: string | null; telegramBotToken
 export interface WorkbenchRepository {
   listTasks(): Promise<Task[]>
   createTask(input: TaskInput): Promise<Task>
+  taskBatchReceipt(key: string): Promise<string[] | null>
   createTaskBatch(batch: import('./task-batch').TaskBatch): Promise<Task[]>
   /** 每日计划项（v1.35）：只 upsert、不删行——任务删除后历史仍要可读 */
   listPlanItems(): Promise<PlanItem[]>

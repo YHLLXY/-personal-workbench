@@ -71,3 +71,9 @@ it('批次保存后备份再恢复，子项保留',async()=>{
   await repo.importAll(backup)
   expect(await repo.listTasks()).toEqual(rows)
 })
+
+it('明确否定焦点时，井号和模型均不能重新点星',()=>{
+  const evidence='交报告 #焦点，但不要设为焦点'
+  const result=validateAnalysis({items:[{...example,evidence,focus:'explicit'}],ordered:false,ignored:[]},evidence)!
+  expect(draftOf(result.items[0] as Candidate,null,'2026-12-14',[])).toMatchObject({focus:false,suggest:false})
+})

@@ -143,10 +143,11 @@ function fakeSupabase(): SupabaseClient {
   }
   const receipts = new Map<string,Row[]>()
   async function rpc(name:string,{p_request,p_rows}:{p_request:string;p_rows:Row[]}) {
+    if (name === 'wb_task_batch_receipt') return {data:receipts.has(p_request)?{status:'created',ids:receipts.get(p_request)!.map(r=>r.id)}:null,error:null}
     if (name !== 'wb_create_task_batch') throw new Error('unexpected rpc')
     const original = receipts.get(p_request)
     if (original && JSON.stringify(p_rows)!==JSON.stringify(original)) return {error:new Error('conflict')}
-    if (!original) { rowsOf('wb_tasks').push(...p_rows); receipts.set(p_request,p_rows) }
+    if (!original) { rowsOf('wb_tasks').push(...p_rows); receipts.set(p_request,structuredClone(p_rows)) }
     return {data:p_rows,error:null}
   }
   const client = { rpc, from: (name: string) => from(name), auth: { getUser: async () => ({ data: { user: { id: 'u1' } }, error: null }) } }
@@ -387,6 +388,19 @@ async function runScript(repo: WorkbenchRepository) {
   await expect(repo.createTaskBatch({...batch,key:'test-invalid',inputs:[{title:'成功项'},{title:' '}]})).rejects.toThrow()
   const batchSnap = (await repo.listTasks()).filter(t=>t.id.startsWith('test-'))
   expect(batchSnap).toHaveLength(2)
+  expect(await repo.taskBatchReceipt('test-absent')).toBeNull()
+  const originalIds=added.map(t=>t.id)
+  await repo.updateTask(added[0].id,{title:'修改后的标题'})
+  await repo.createTaskBatch(batch)
+  expect((await repo.listTasks()).find(t=>t.id===added[0].id)?.title).toBe('修改后的标题')
+  for (const row of added) {
+    await repo.deleteTask(row.id)
+    await repo.createTaskBatch(batch)
+    expect(await repo.taskBatchReceipt(batch.key)).toEqual(originalIds)
+    expect((await repo.listTasks()).some(t=>t.id===row.id)).toBe(false)
+  }
+  for(const key of ['prefix-long','prefix']) await repo.createTaskBatch({...batch,key})
+  expect(await repo.taskBatchReceipt('prefix')).toEqual(['prefix-0','prefix-1'])
   return { batchSnap, habitSnap, habitCascade, taskSnap, repeatSnap, taskNoteSnap, orderSnap, halfSnap, restoreSnap, planSnap, healthSnap, goalSnap, paperSnap, pinnedFirst, noteSnap, reviewSnap, examSnap, growthSnap, focusSnap, folderSnap, pushSnap, channelSnap, digestSnap }
 }
 
