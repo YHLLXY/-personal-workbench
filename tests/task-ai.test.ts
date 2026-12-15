@@ -108,3 +108,33 @@ it.each([
   const drafts=res.json.mock.calls[0][0].items.map((item:Candidate)=>draftTask(draftOf(item,null,'2026-12-13',[])))
   expect(drafts).toEqual(date?[expect.objectContaining({title:'借书',dueDate:date,focus:false,tags:[]})]:[])
 })
+
+it.each([
+  ['今天不去游泳，换成散步。','散步',null,null,'2026-12-31',null],
+  ['今天取消晨跑，改为散步','改为散步','2027-01-04','11:30','2026-12-31',null],
+  ['明天不去游泳，换成散步','散步',null,null,'2027-01-01',null],
+  ['今天不去游泳，改为后天散步','散步',null,null,'2027-01-02',null],
+  ['明天取消晨跑，换成今天散步','今天散步','2027-01-01',null,'2026-12-31',null],
+  ['明天不去游泳，改为周日散步','周日散步','2027-01-03',null,'2027-01-03',null],
+  ['今天不去游泳，换成明天 15:00 散步','明天 15:00 散步','2027-01-01','15:00','2027-01-01','15:00'],
+  ['今天不去游泳。换成散步','散步',null,null,null,null],
+  ['今天不去游泳，换成散步。下周另约','散步',null,null,null,null],
+  ['今天不去游泳，换成有空散步','有空散步',null,null,null,null],
+  ['今天不去游泳，换成哪天散步','哪天散步',null,null,null,null],
+  ['今天不去游泳，换成过几天散步','过几天散步',null,null,null,null],
+] as const)('仅对明确替换安排校准相对日期，不能凭空加时间 %s',(raw,evidence,date,time,want,clock)=>{
+  const item={...example,evidence,title:'散步',date,time}
+  const result=validateAnalysis({items:[item],ordered:false,ignored:[raw.split(/[，。]/)[0]]},raw,'2026-12-31')!
+  expect(result.items[0]).toMatchObject({date:want,time:clock})
+  if(want)expect(draftTask(draftOf(result.items[0] as Candidate,'2027-01-09','2026-12-31',[]))).toMatchObject({dueDate:want,dueTime:clock})
+})
+it('真正的分析入口使用请求中的本地日，校准后不继承选中日期',async()=>{
+  const fetcher=setup()
+  const raw='今天不买纸，换成借书。'
+  const item={...example,title:'借书',date:null,evidence:'借书',focus:'none',steps:[],tags:[]}
+  const preview={items:[item],ignored:['今天不买纸'],ordered:false}
+  fetcher.mockResolvedValueOnce(Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(preview)}}]}))
+  const res=await send(undefined,raw)
+  expect(res.json.mock.calls[0][0].items[0].date).toBe('2026-12-13')
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})

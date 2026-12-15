@@ -30,9 +30,21 @@ function list(x: unknown,count:number,max:number): x is string[] {
 function object(x: unknown): x is Record<string,unknown> {
   return !!x && typeof x === 'object' && !Array.isArray(x)
 }
-export function validateAnalysis(raw: unknown, text: string) {
+// 只校准单项、无时刻的明确替换。原文可能把共享日期留在已忽略的前半句。
+function replacementDay(text:string, localDate:string) {
+  const pair = /^(今天|明天|后天)\s*(?:不|取消|别)([^，,。！？；;!?\n]+)[，,]\s*(?:换成|改成|改为)\s*(今天|明天|后天)?([^，,。！？；;!?\n]+)[。！!]?$/u.exec(text.trim())
+  if (!pair) return null
+  // 其他时间、疑问或引语留给模型与用户核对，不能覆盖改期或模糊安排。
+  const actions = [pair[2],pair[4]].join('，').replace(/[#＃]焦点/g,'')
+  if (/[0-9:：年月日周天早晚午夜点时分号旬季“”「」"]|星期|礼拜|以后|有空|将来|稍后|改期|下次|过几|最近|回头|另约|未来|暂缓|再说|待定|择期|不定/.test(actions)) return null
+  const day = new Date(localDate+'T00:00:00Z')
+  day.setUTCDate(day.getUTCDate()+['今天','明天','后天'].indexOf(pair[3] ?? pair[1]))
+  return day.toISOString().slice(0,10)
+}
+export function validateAnalysis(raw: unknown, text: string, localDate?:string) {
   if (!object(raw) || !Array.isArray(raw.items) || raw.items.length > 12 || typeof raw.ordered !== 'boolean' ||
     !list(raw.ignored, 40, 3000) || !raw.ignored.every(s => text.includes(s)) || Object.keys(raw).some(k => !['items','ignored','ordered'].includes(k))) return null
+  const replacement = localDate && raw.items.length===1 ? replacementDay(text,localDate) : null
   const quotes = [...text.matchAll(/“[^”]*”|「[^」]*」|‘[^’]*’|"[^"]*"/gu)]
   let suggested = false
   const items = []
@@ -54,7 +66,8 @@ export function validateAnalysis(raw: unknown, text: string) {
     const explicit = /[#＃]焦点|(?:设为|设成|作为|列为|标为|是|我的)焦点|焦点任务/.test(it.evidence) && !/不.{0,5}焦点|取消焦点/.test(it.evidence)
     const focus = denied ? 'none' : it.focus === 'explicit' && explicit ? 'explicit' : it.focus !== 'none' && !suggested ? 'suggest' : 'none'
     if (focus === 'suggest') suggested = true
-    items.push({title:it.title.trim(), date:it.date, time:it.time, someday:it.someday, uncertain:it.uncertain,
+    const resolved = !it.someday && !it.uncertain ? replacement : null
+    items.push({title:it.title.trim(), date:resolved ?? it.date, time:resolved ? null : it.time, someday:it.someday, uncertain:it.uncertain,
       priority:it.priority, focus, ...(denied ? {focusBlocked:true} : {}), tags:it.tags, steps:it.steps, evidence:it.evidence})
   }
   return { items, ignored: raw.ignored, ordered: raw.ordered }
@@ -113,7 +126,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (finish !== 'stop' || !line(choice.message?.content,45000)) return res.status(422).json({error:'incomplete'})
     const parsed = JSON.parse(choice.message.content)
     if (parsed?.overflow) return res.status(422).json({error:'overflow'})
-    const preview = validateAnalysis(parsed,text)
+    const preview = validateAnalysis(parsed,text,localDate)
     if (!preview) return res.status(422).json({error:'invalid'})
     return res.json(preview)
   } catch {
