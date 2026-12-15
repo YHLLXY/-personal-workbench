@@ -30,9 +30,9 @@ function setup() {
   vi.stubGlobal('fetch',fetcher)
   return fetcher
 }
-async function send(token='Bearer test') {
+async function send(token='Bearer test',input=text) {
   const res={status:vi.fn().mockReturnThis(),json:vi.fn(),setHeader:vi.fn()}
-  await handler({method:'POST',headers:{authorization:token},body:{text,localDate:'2026-12-13',localTime:'10:20',timezone:'Asia/Shanghai',selected:null,unrelated:'private'}} as never,res as never)
+  await handler({method:'POST',headers:{authorization:token},body:{text:input,localDate:'2026-12-13',localTime:'10:20',timezone:'Asia/Shanghai',selected:null,unrelated:'private'}} as never,res as never)
   expect(res.setHeader).toHaveBeenCalledWith('Cache-Control','private, no-store')
   return res
 }
@@ -89,4 +89,22 @@ it('模型重复返回属性时，普通标签只保留用户的分类',()=>{
   const item={...example,evidence:'周三交报告 ＃重要＃焦点 #课程',tags:['重要','焦点','课程']}
   expect(draftOf(item,null,'2026-12-14',[])).toMatchObject({tags:'课程',priority:'high',focus:true})
   expect(draftOf(item,null,'2026-12-14',['焦点'])).toMatchObject({tags:'焦点，课程',focus:false})
+})
+
+it.each([
+  ['今天不买纸 #焦点，换成借书','今天不买纸 #焦点','借书','2026-12-13'],
+  ['今天不买纸，改为明天借书','今天不买纸','明天借书','2026-12-14'],
+  ['今天不买纸，借书也取消','今天不买纸，借书也取消',null,null],
+] as const)('替换规则随请求发送，预览仅保留有效动作 %s',async(raw,ignored,evidence,date)=>{
+  const fetcher=setup()
+  const items=evidence?[{...example,title:'借书',evidence,date,focus:'none',tags:[],steps:[]}]:[]
+  const preview={items,ordered:false,ignored:[ignored]}
+  fetcher.mockResolvedValueOnce(Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(preview)}}]}))
+  const res=await send(undefined,raw)
+  const prompt=JSON.parse(fetcher.mock.calls[0][1].body).messages[0].content
+  expect(prompt).toMatch(/换成.*改为.*替代/)
+  expect(prompt).toContain('共享日期')
+  expect(res.json).toHaveBeenCalledWith(preview)
+  const drafts=res.json.mock.calls[0][0].items.map((item:Candidate)=>draftTask(draftOf(item,null,'2026-12-13',[])))
+  expect(drafts).toEqual(date?[expect.objectContaining({title:'借书',dueDate:date,focus:false,tags:[]})]:[])
 })
