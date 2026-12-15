@@ -11,6 +11,16 @@ import { taskKeys } from './api'
 import { attributes, markers } from './task-planning'
 import { analyze, analysisRequest, draftOf, draftTask, type Analysis, type Draft } from './task-analysis'
 
+// 逐处核对。相同名称可能在取消项、有效项和未归属片段中各出现一次。
+function unassignedMarkers(raw:string, drafts:Draft[], ignored:string[]) {
+  const ranges = [...ignored,...drafts.map(d=>d.evidence)].map(fragment=>{
+    const start=raw.indexOf(fragment)
+    return {start,end:start+fragment.length}
+  })
+  const missing=markers(raw).filter(m=>m.name && !ranges.some(r=>r.start>=0 && r.start<=m.start && m.end<=r.end))
+  return [...new Set(missing.map(m=>m.name))]
+}
+
 export default function TaskReview({raw,asTags,initial,close,onSaved,demo,scope}:{
   raw:string; asTags:string[]; initial:string|null; close:()=>void; onSaved:(date:string|null)=>void; demo?:Analysis; scope?:string
 }) {
@@ -35,7 +45,7 @@ export default function TaskReview({raw,asTags,initial,close,onSaved,demo,scope}
   const inputs = selected.map(draftTask)
   const stepCount = inputs.reduce((n,t)=>n+(t.checklist?.length??0),0)
   const existing = demo ? [] : qc.getQueryData<Task[]>(taskKeys.all) ?? []
-  const unassigned = markers(raw).map(m=>m.name).filter(n=>n && !drafts.some(d=>markers(d.evidence).some(p=>p.name === n)))
+  const unassigned = analysis ? unassignedMarkers(raw,drafts,analysis.ignored) : []
   function change(id:string,patch:Partial<Draft>) {
     setBefore(undefined)
     setDrafts(old=>old.map(d=>d.id===id?{...d,...patch}:d))
@@ -134,7 +144,7 @@ export default function TaskReview({raw,asTags,initial,close,onSaved,demo,scope}
             {date !== todayStr() && <p role="alert">日期已变，以下仍为分析时确定的日期，请复核。</p>}
             {analysis.ordered && <p>仅按顺序列出，未设置前置锁。</p>}
             {analysis.ignored.length>0 && <details><summary className="min-h-11 cursor-pointer leading-[44px] text-muted-foreground">未列入待办的片段</summary>{analysis.ignored.map((line,i)=><p className="break-all" key={i}>{line}</p>)}</details>}
-            {!!unassigned.length && <p role="alert">请手动分配 {unassigned.map(n=>'#'+n+(attributes.includes(n)?'（属性）':'')).join(' ')}</p>}
+            {!!unassigned.length && <p role="alert" className="break-all">请手动分配 {unassigned.map(n=>'#'+n+(attributes.includes(n)?'（属性）':'')).join(' ')}</p>}
             {!drafts.length && <p>未找到可执行事项，请返回核对原文。</p>}
             {before && !frozen && <button className="h-11 underline" onClick={()=>{setDrafts(before); setBefore(undefined)}}>撤销拆分或合并</button>}
             {drafts.map((d,i)=><DraftEditor key={d.id} draft={d} disabled={!!frozen} defaultDate={initial??date}

@@ -101,3 +101,18 @@ it('断线后查不到回执，第二次提交严格复用冻结批次',async()=
   expect(analyze).toHaveBeenCalledTimes(1)
   expect(lookup).toHaveBeenCalledTimes(1)
 })
+
+it.each([
+  ['今天取消晨跑 #焦点，换成散步','今天取消晨跑 #焦点','散步',false],
+  ['今天取消晨跑 #焦点，换成散步 #焦点','今天取消晨跑 #焦点','散步',true],
+  ['今天取消晨跑 #焦点，换成散步 #焦点','今天取消晨跑 #焦点','散步 #焦点',false],
+  ['例句“买纸 #焦点”。整理例句','买纸 #焦点','整理例句',false],
+  ['晨跑 #焦点，散步 #焦点','晨跑','散步 #焦点',true],
+])('取消或引用片段的标记不提示重新分配，有效同名仍逐处核对 %s %s %s',async(raw,ignored,evidence,warn)=>{
+  const item={title:'散步',date:null,time:null,priority:'medium',focus:'none',someday:false,uncertain:false,tags:[],steps:[],evidence}
+  analyze.mockResolvedValue({items:[item],ordered:false,ignored:[ignored]})
+  render(<QueryClientProvider client={new QueryClient()}><TaskReview scope="test" raw={raw} asTags={[]} initial={null} close={vi.fn()} onSaved={vi.fn()}/></QueryClientProvider>)
+  fireEvent.click(screen.getByText('同意并分析'))
+  await screen.findByText(/创建 1 项任务/)
+  expect(!!screen.queryByText(/请手动分配 #焦点/)).toBe(warn)
+})
