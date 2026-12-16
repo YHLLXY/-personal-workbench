@@ -60,3 +60,15 @@ it('将来与具体日期分开，并按原文顺序展示',()=>{
 it('模糊时段需要确认',()=>{
   expect(parse('这阵子找个下午参观美术馆')[0]).toMatchObject({date:null,time:null,uncertain:true})
 })
+
+it.each([
+  ['明天上午九点面试','2026-12-15',false],
+  ['明天上午九点面试','2026-12-16',true],
+  ['明天上午九点面试？','2026-12-15',true],
+  ['明天上午九点面试，可能推迟','2026-12-15',true],
+] as const)('明确日与验证日期一致才能解除核对 %s %s',(text,date,uncertain)=>{
+  const data={items:[{...item('面试'),date,uncertain:true}],ignored:[],ordered:false}
+  const candidate=validateAnalysis(data,text,'2026-12-14')!.items[0] as Candidate
+  expect(candidate.uncertain).toBe(uncertain)
+  if(!uncertain)expect(draftTask(draftOf(candidate,'2026-12-18','2026-12-14',[]))).toMatchObject({dueTime:'09:00',dueDate:'2026-12-15'})
+})

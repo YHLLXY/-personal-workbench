@@ -10,6 +10,7 @@ const prompt = [
   '“不做 A，换成 B”“取消 A，改为 B”仅忽略 A，必须保留肯定的替代动作 B。同一安排沿用共享日期，B 另有日期则以新日期为准。若 B 也被取消则两者都不建。',
   'evidence 必须是 text 中连续原文，包含该动作对应的日期、时刻及其 #标签，不带入已取消动作的属性。不要推断纪念日或编造信息。',
   '相对日期基于 localDate、localTime 和 timezone，明确日期写 YYYY-MM-DD，只有时间则 date 为 null，每个明确时刻都必须填写 time，使用 HH:mm，不能只填日期。无日期或模糊日期填 null，模糊日期 uncertain 为 true。以后再做、将来、有空再做为 someday，日期时间均为 null。',
+  '逐句自检：selected 只是缺省选日，原文明确日期优先，不产生歧义。“将来”是要做的任务，不得放入 ignored。例：以后再去海边，今晚七点跑步 → 两项，去海边 someday=true，跑步 time=19:00。例：他说“买票”。我只需校对文字 → 一项校对文字，忽略引语。',
   '明确优先级和 #重要 优先。必须、紧急或后果严重为 high，不急为 low，其余 medium。仅日期近不代表紧急。focus 为 explicit 仅限明确要求焦点或 #焦点，推测重点最多一项 suggest，默认 none。标签不用井号。',
   '每次最多 12 个父任务，每项 12 个步骤，先数清原文，禁止截取前 12 项或合并凑数。超过任一限制仅返回 {"overflow":true}。没有任务返回空数组。示例 JSON：',
   '{"items":[{"title":"提交报告","date":null,"time":null,"someday":false,"uncertain":false,"priority":"medium","focus":"none","tags":["学习"],"steps":["检查数据"],"evidence":"提交报告 #学习"}],"ignored":[],"ordered":false}',
@@ -107,11 +108,21 @@ export function validateAnalysis(raw: unknown, text: string, localDate?:string) 
     const ambiguous = /^[半刻]/.test(suffix) || (raw.items.some(other=>other!==it && object(other) && line(other.evidence,3000) && source.includes(other.evidence))) || start!==text.lastIndexOf(it.evidence) || raw.ignored.some(s=>source.includes(s))
     const later = !ambiguous && /^(?:以后再|有空再|将来再)/u.test(source.trim()) && !/明天|今天|后天|周|点|[:：]/u.test(source)
     const vague = !ambiguous && /^(?:这阵子|最近|近期|哪天|改天).*(?:某个|找个|找一个|挑个|选个)/u.test(source.trim())
+    const parsedClock = clockOf(source,it.time as string|null)
+    const relative = /^(今天|明天|后天)/u.exec(source.trim())
+    let confirmed = false
+    if (relative && parsedClock.time && localDate && date(localDate) && !ambiguous &&
+        !/可能|也许|暂定|待定|[?？]|改期|推迟|取消|如果|或者|再说|看情况/u.test(text) &&
+        !/今天|明天|后天|星期|周|号|月|[0-9]日/u.test(source.trim().slice(2))) {
+      const day = new Date(localDate+'T00:00:00Z')
+      day.setUTCDate(day.getUTCDate()+['今天','明天','后天'].indexOf(relative[1]))
+      confirmed = it.date===day.toISOString().slice(0,10)
+    }
     const clock = later || vague ? {time:null,uncertain:vague}
-      : it.someday || it.uncertain || resolved || quotes.some(q=>q.index<end && q.index+q[0].length>start)
+      : it.someday || (it.uncertain && !confirmed) || resolved || quotes.some(q=>q.index<end && q.index+q[0].length>start)
       ? {time:resolved ? null : it.time, uncertain:it.uncertain}
       : ambiguous && /[零〇一二两三四五六七八九十\d]点|\d[:：]\d/.test(source) ? {time:null,uncertain:true}
-      : clockOf(source,it.time as string|null)
+      : parsedClock
     items.push({title:it.title.trim(), date:later || vague ? null : resolved ?? it.date, ...clock, someday:later || (!vague && it.someday),
       priority:it.priority, focus, ...(denied ? {focusBlocked:true} : {}), tags:it.tags, steps:it.steps, evidence:it.evidence})
   }
