@@ -111,14 +111,16 @@ export function validateAnalysis(raw: unknown, text: string, localDate?:string) 
     const parsedClock = clockOf(source,it.time as string|null)
     const relative = /^(今天|明天|后天)/u.exec(source.trim())
     let confirmed = false
+    let conflict = false
     if (relative && parsedClock.time && localDate && date(localDate) && !ambiguous &&
         !/可能|也许|暂定|待定|[?？]|改期|推迟|取消|如果|或者|再说|看情况/u.test(text) &&
         !/今天|明天|后天|星期|周|号|月|[0-9]日/u.test(source.trim().slice(2))) {
       const day = new Date(localDate+'T00:00:00Z')
       day.setUTCDate(day.getUTCDate()+['今天','明天','后天'].indexOf(relative[1]))
       confirmed = it.date===day.toISOString().slice(0,10)
+      conflict = !confirmed && !it.someday
     }
-    const clock = later || vague ? {time:null,uncertain:vague}
+    const clock = later || vague || conflict ? {time:null,uncertain:vague || conflict}
       : it.someday || (it.uncertain && !confirmed) || resolved || quotes.some(q=>q.index<end && q.index+q[0].length>start)
       ? {time:resolved ? null : it.time, uncertain:it.uncertain}
       : ambiguous && /[零〇一二两三四五六七八九十\d]点|\d[:：]\d/.test(source) ? {time:null,uncertain:true}

@@ -72,3 +72,11 @@ it.each([
   expect(candidate.uncertain).toBe(uncertain)
   if(!uncertain)expect(draftTask(draftOf(candidate,'2026-12-18','2026-12-14',[]))).toMatchObject({dueTime:'09:00',dueDate:'2026-12-15'})
 })
+
+it('模型声称确定但第二项相对日错误时，禁止沿用选日或静默创建',()=>{
+  const first='以后再听讲座',second='明天 10:00 取设备'
+  const items=[item(first),{...item(second),date:'2026-12-17',time:'10:00'}]
+  const result=validateAnalysis({items,ignored:[],ordered:false},first+'，'+second,'2026-12-14')!
+  expect(result.items[0]).toMatchObject({someday:true,date:null})
+  expect(draftOf(result.items[1] as Candidate,'2026-12-18','2026-12-14',[])).toMatchObject({uncertain:true,date:null,time:null})
+})
