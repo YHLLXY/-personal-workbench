@@ -1,0 +1,62 @@
+import {expect,it} from 'vitest'
+import {validateAnalysis} from '../api/task-ai'
+import {draftOf,draftTask,type Candidate} from '../src/modules/overview/task-analysis'
+
+function item(evidence:string):Candidate {
+  return {evidence,title:'办理',date:'2026-12-15',time:null,someday:false,uncertain:false,priority:'medium',focus:'none',tags:[],steps:[]}
+}
+function parse(text:string,items=[item(text)],ignored:string[]=[]){
+  return validateAnalysis({items,ignored,ordered:false},text)!.items as Candidate[]
+}
+it.each([
+  ['今天 18:20 取快递','18:20'],['明天零点十分上传文件','00:10'],['明天上午九点面试','09:00'],
+  ['明天下午三点半开会','15:30'],['今晚八点读书','20:00'],['早上七点零五分出门','07:05'],
+])('保留原文时刻 %s',(text,time)=>{
+  const [candidate]=parse(text)
+  expect(candidate.time).toBe(time)
+  expect(draftTask(draftOf(candidate,null,'2026-12-14',[])).dueTime).toBe(time)
+})
+it('各自绑定时间，不能借用邻句',()=>{
+  const clauses=['明早 8 点开组会','后天下午 3 点做演示','买书']
+  expect(parse(clauses.join('，'),clauses.map(item)).map(t=>t.time)).toEqual(['08:00','15:00',null])
+})
+it.each(['晚上八点或九点开会','上午九点左右开会','明早八点到九点读书','今天 25:00 开会','明早八点半以后开会'])('不猜测 %s',text=>{
+  expect(parse(text)[0]).toMatchObject({time:null,uncertain:true})
+})
+it('冲突需核对，日期不明或将来不强加时刻',()=>{
+  const text='明早八点取书'
+  expect(parse(text,[{...item(text),time:'09:00'}])[0].uncertain).toBe(true)
+  for(const patch of [{uncertain:true},{someday:true}]){
+    expect(parse(text,[{...item(text),date:null,...patch}])[0].time).toBeNull()
+  }
+})
+it('只保留引号外指令，不复活已忽略内容',()=>{
+  const quote='“明早八点买牛奶 #焦点”',action='整理例句'
+  expect(parse(quote+'。我只需要'+action,[{...item(action),date:null}],[quote])).toMatchObject([{time:null,date:null,focus:'none'}])
+  expect(parse(quote,[],[quote])).toEqual([])
+})
+it.each(['整理一点建议','写三点总结','把第一点写清楚'])('普通数量不触发时间审核 %s',text=>{
+  expect(parse(text)[0]).toMatchObject({time:null,uncertain:false})
+})
+it('模型只给出动作时，唯一的同句前缀仍有效',()=>{
+  expect(parse('明天上午九点面试。',[item('面试')])[0].time).toBe('09:00')
+  expect(parse('明天上午九点开会，面试。',[item('面试')])[0].time).toBeNull()
+  expect(parse('上午九点面试，下午三点面试。',[item('面试')])[0].uncertain).toBe(true)
+})
+it('不从引号、取消句或切断的时间片段恢复',()=>{
+  expect(parse('“上午九点面试”',[item('面试')])[0].time).toBeNull()
+  expect(parse('取消上午九点面试',[item('面试')])[0].time).toBeNull()
+  expect(parse('上午九点半面试',[item('上午九点')])[0].time).toBeNull()
+})
+
+it('同句并列无独立排期时要求核对',()=>{
+  const tasks=parse('上午九点开会然后写报告',[item('开会'),item('写报告')])
+  expect(tasks.every(t=>t.uncertain && !t.time)).toBe(true)
+})
+it('将来与具体日期分开，并按原文顺序展示',()=>{
+  const a='以后再看摄影课',b='明天 10:00 去借镜头'
+  expect(parse(a+'，'+b,[item(b),item(a)])).toMatchObject([{evidence:a,someday:true,date:null,time:null},{evidence:b,someday:false,time:'10:00'}])
+})
+it('模糊时段需要确认',()=>{
+  expect(parse('这阵子找个下午参观美术馆')[0]).toMatchObject({date:null,time:null,uncertain:true})
+})

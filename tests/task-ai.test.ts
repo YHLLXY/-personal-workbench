@@ -138,3 +138,14 @@ it('真正的分析入口使用请求中的本地日，校准后不继承选中�
   expect(res.json.mock.calls[0][0].items[0].date).toBe('2026-12-13')
   expect(fetcher).toHaveBeenCalledTimes(1)
 })
+
+it.each([true,false])('禁止无提示地截取前十二项，步骤模式 %s',async steps=>{
+  const entries=Array.from({length:13},(_,i)=>'办理'+i)
+  const input=(steps?'制作，按以下十三步操作：':'')+entries.join('、')
+  const items=steps?[{...example,steps:entries.slice(0,12)}]:entries.slice(0,12).map(evidence=>({...example,evidence}))
+  const content=JSON.stringify({items,ignored:[],ordered:false})
+  setup().mockResolvedValue(Response.json({choices:[{finish_reason:'stop',message:{content}}]}))
+  const res=await send('Bearer test',input)
+  expect(res.status).toHaveBeenCalledWith(422)
+  expect(res.json).toHaveBeenCalledWith({error:'overflow'})
+})
