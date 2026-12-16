@@ -20,6 +20,7 @@ export async function analyze(body: object, signal: AbortSignal) {
   },body:JSON.stringify(body)})
   const result = await r.json().catch(()=>null)
   if (!r.ok || !result) throw new Error(r.status===429 ? '已达分析限额，最近 60 秒最多 5 次、24 小时最多 30 次' :
+    result?.error==='missing_schedule' ? '可能漏掉了安排，原文已保留。请分开整理或手动添加。' :
     r.status===503 ? '待办 AI 尚未启用' : result?.error==='overflow' || result?.error==='incomplete' ? '内容过多，请分段整理' : '整理未完成，原文已保留')
   return result
 }

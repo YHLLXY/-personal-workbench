@@ -80,3 +80,20 @@ it('模型声称确定但第二项相对日错误时，禁止沿用选日或静�
   expect(result.items[0]).toMatchObject({someday:true,date:null})
   expect(draftOf(result.items[1] as Candidate,'2026-12-18','2026-12-14',[])).toMatchObject({uncertain:true,date:null,time:null})
 })
+
+it.each([
+  {date:null,someday:false},{date:'2027-01-02',someday:false},{date:null,someday:true},
+])('跨年无时刻错日或漏日不继承选日 %o',patch=>{
+  const evidence='明天交材料'
+  const data={items:[{...item(evidence),...patch}],ignored:[],ordered:false}
+  const candidate=validateAnalysis(data,evidence,'2026-12-31')!.items[0] as Candidate
+  expect(draftOf(candidate,'2027-01-08','2026-12-31',[])).toMatchObject({uncertain:true,date:null,time:null,someday:false,inherited:false})
+})
+it('倒序返回时将来焦点与闰日排期分别保留',()=>{
+  const a='有空再整理书架 #焦点',b='后天领取证件'
+  const items=[{...item(b),date:'2028-02-29'},item(a)]
+  const result=validateAnalysis({items,ignored:[],ordered:false},a+'；'+b,'2028-02-27')!
+  expect(result.items.map(i=>draftTask(draftOf(i as Candidate,'2028-03-01','2028-02-27',[])))).toMatchObject([
+    {status:'someday',focus:true,dueDate:null},{status:'todo',focus:false,dueDate:'2028-02-29'},
+  ])
+})

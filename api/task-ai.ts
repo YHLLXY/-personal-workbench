@@ -106,32 +106,45 @@ export function validateAnalysis(raw: unknown, text: string, localDate?:string) 
     const suffix = tail.split(/[，,。！？；;!?\n]/u)[0]
     const source = (prefix + it.evidence + suffix).replace(/^(?:换成|改为|改成)/u,'')
     const ambiguous = /^[半刻]/.test(suffix) || (raw.items.some(other=>other!==it && object(other) && line(other.evidence,3000) && source.includes(other.evidence))) || start!==text.lastIndexOf(it.evidence) || raw.ignored.some(s=>source.includes(s))
-    const later = !ambiguous && /^(?:以后再|有空再|将来再)/u.test(source.trim()) && !/明天|今天|后天|周|点|[:：]/u.test(source)
+    const later = !ambiguous && /^(?:以后再|有空再|将来再)/u.test(source.trim()) && !/明天|今天|后天|周|点|[:：]/u.test(source.replace(/[#＃]焦点/g,''))
     const vague = !ambiguous && /^(?:这阵子|最近|近期|哪天|改天).*(?:某个|找个|找一个|挑个|选个)/u.test(source.trim())
     const parsedClock = clockOf(source,it.time as string|null)
     const relative = /^(今天|明天|后天)/u.exec(source.trim())
     let confirmed = false
     let conflict = false
-    if (relative && parsedClock.time && localDate && date(localDate) && !ambiguous &&
+    if (!resolved && relative && localDate && date(localDate) && !ambiguous &&
         !/可能|也许|暂定|待定|[?？]|改期|推迟|取消|如果|或者|再说|看情况/u.test(text) &&
         !/今天|明天|后天|星期|周|号|月|[0-9]日/u.test(source.trim().slice(2))) {
       const day = new Date(localDate+'T00:00:00Z')
       day.setUTCDate(day.getUTCDate()+['今天','明天','后天'].indexOf(relative[1]))
-      confirmed = it.date===day.toISOString().slice(0,10)
-      conflict = !confirmed && !it.someday
+      conflict = it.date!==day.toISOString().slice(0,10)
+      confirmed = !conflict && !!parsedClock.time
     }
     const clock = later || vague || conflict ? {time:null,uncertain:vague || conflict}
       : it.someday || (it.uncertain && !confirmed) || resolved || quotes.some(q=>q.index<end && q.index+q[0].length>start)
       ? {time:resolved ? null : it.time, uncertain:it.uncertain}
       : ambiguous && /[零〇一二两三四五六七八九十\d]点|\d[:：]\d/.test(source) ? {time:null,uncertain:true}
       : parsedClock
-    items.push({title:it.title.trim(), date:later || vague ? null : resolved ?? it.date, ...clock, someday:later || (!vague && it.someday),
+    items.push({title:it.title.trim(), date:later || vague || conflict ? null : resolved ?? it.date, ...clock, someday:later || (!vague && !conflict && it.someday),
       priority:it.priority, focus, ...(denied ? {focusBlocked:true} : {}), tags:it.tags, steps:it.steps, evidence:it.evidence})
   }
   items.sort((a,b)=>text.indexOf(a.evidence)-text.indexOf(b.evidence))
   return { items, ignored: raw.ignored, ordered: raw.ordered }
 }
 
+// 只检查有多个明确排期的输入。证据或忽略项已覆盖的分句不重建，疑似遗漏只提示用户。
+function missingSchedule(text:string, evidence:string[], ignored:string[]) {
+  if (/[“”「」‘’"？?]|改为|换成|取消|不做|步骤|如果|可能|例如/u.test(text)) return false
+  const clauses = text.split(/[，,。！；;!\n]/u).map(s=>s.trim())
+    .filter(s=>/^(?:今天|明天|后天|以后再|有空再|将来再).{2,}/u.test(s))
+  if (clauses.length<2) return false
+  return clauses.some(s=>{
+    if (/不|别|无需|已|完成了|据说|没/u.test(s)) return false
+    const action = s.replace(/^(?:今天|明天|后天|以后再|有空再|将来再)\s*(?:\d{1,2}[:：]\d{2}\s*)?/u,'')
+    if (!/^(?:修|归还|交|提交|领|取|买|借|还书|参加|整理|预约|打印|寄|去|写|看|读|复习|开会|打电话)/u.test(action)) return false
+    return ![...evidence,...ignored].some(part=>part.includes(s) || s.includes(part))
+  })
+}
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control','private, no-store')
   const env = process.env
@@ -192,6 +205,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (parsed?.overflow === true || tooMany || (longList && (tasks.length===12 || /步骤|步操作|按以下.*步|分.*步完成/u.test(text)))) return res.status(422).json({error:'overflow'})
     const preview = validateAnalysis(parsed,text,localDate)
     if (!preview) return res.status(422).json({error:'invalid'})
+    if (missingSchedule(text,preview.items.map(i=>i.evidence),preview.ignored)) return res.status(422).json({error:'missing_schedule'})
     return res.json(preview)
   } catch {
     console.warn('[task-ai]',{requestId,stage,ms:Date.now()-started})

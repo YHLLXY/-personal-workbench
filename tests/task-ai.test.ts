@@ -149,3 +149,19 @@ it.each([true,false])('禁止无提示地截取前十二项，步骤模式 %s',a
   expect(res.status).toHaveBeenCalledWith(422)
   expect(res.json).toHaveBeenCalledWith({error:'overflow'})
 })
+
+it.each([
+  ['有空再修单车',true],['后天归还门卡',true],['后天归还门卡',false],
+  ['后天不用归还门卡',false],['“后天归还门卡”',false],['后天是休息日',false],
+] as const)('排期遗漏核对 %s 拦截 %s',async (part,blocked)=>{
+  const input=part+'，'+example.evidence
+  const ignored=part==='后天归还门卡' && !blocked ? [part] : []
+  const content=JSON.stringify({...data,ignored})
+  const fetcher=setup().mockResolvedValue(Response.json({choices:[{finish_reason:'stop',message:{content}}]}))
+  const res=await send(undefined,input)
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  if(blocked){
+    expect(res.status).toHaveBeenCalledWith(422)
+    expect(res.json).toHaveBeenCalledWith({error:'missing_schedule'})
+  }else expect(res.json).toHaveBeenCalledWith({...data,ignored})
+})
