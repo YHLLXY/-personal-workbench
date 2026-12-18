@@ -7,7 +7,7 @@ import { DraftEditor } from './draft-editor'
 import { useConfirm } from '@/components/confirm-context'
 import { repository } from '@/lib/db'
 import { genId, todayStr, type Task } from '@/lib/db/types'
-import { batchRows, type TaskBatch } from '@/lib/db/task-batch'
+import { batchRows, validateInputs, type TaskBatch } from '@/lib/db/task-batch'
 import { taskKeys } from './api'
 import { attributes, markers } from './task-planning'
 import { analyze, analysisRequest, draftOf, draftTask, draftIssue, type Analysis, type Draft } from './task-analysis'
@@ -35,12 +35,15 @@ export default function TaskReview({raw,asTags,initial,close,onSaved,demo,scope}
   const [working,setWorking] = useState(false)
   const [attempted,setAttempted] = useState(false)
   const [frozen,setFrozen] = useState<TaskBatch>()
+  const [conflict,setConflict]=useState(false)
+  const [retry,setRetry] = useState(false)
+  const generation=useRef(0)
   const [checking,setChecking] = useState(false)
   const [saved,setSaved] = useState<Task[]>()
   const active = useRef<AbortController | null>(null)
   const lock = useRef(false)
-  useEffect(()=>()=>{ active.current?.abort() },[])
-  const write = useMutation({mutationFn:(batch:TaskBatch)=>repository.createTaskBatch(batch),retry:false,
+  useEffect(()=>()=>{ generation.current++; active.current?.abort() },[])
+  const write = useMutation({mutationFn:(batch:TaskBatch)=>repository.createTaskBatch(batch),retry:false,networkMode:'always',
     onSuccess:()=>qc.invalidateQueries({queryKey:taskKeys.all})})
   const today = todayStr()
   const selected = drafts.filter(d=>d.enabled)
@@ -84,46 +87,77 @@ export default function TaskReview({raw,asTags,initial,close,onSaved,demo,scope}
     setDrafts([...drafts.slice(0,i),{...d,steps:''}, ...extra,...drafts.slice(i+1)])
   }
   async function save() {
-    if (demo || !scope || lock.current || invalid || saved) return
+    if (demo || conflict || !scope || lock.current || invalid || saved) return
     lock.current = true
-    const batch = frozen ?? {key:crypto.randomUUID(), createdAt:new Date().toISOString(),inputs}
+    const current=++generation.current
+    const alive=()=>current===generation.current
+    let batch=frozen
+    let submitted=false
+    setChecking(true)
+    setRetry(false)
+    setError('')
     try {
-      setError('')
-      if (!frozen && date !== todayStr() && !await confirm({
+      if (!batch && date !== todayStr() && !await confirm({
         title:'已经跨天，保留原来的安排？',
         description:'这批任务在 '+date+' 整理。今天是 '+todayStr()+'，相对日期仍按原文整理时计算。',
         confirmLabel:'已核对，按原日期创建',
       })) return
-      try { batchRows(batch) } catch { setError('请检查日期、标题、标签或数量，最多 12 项，每项 12 步'); return }
-      if (frozen) {
-        setChecking(true)
-        const ids=await repository.taskBatchReceipt(batch.key)
-        if (ids) {
-          await qc.invalidateQueries({queryKey:taskKeys.all})
-          close()
-          return
-        }
-      } else {
+      if (!alive()) return
+      if (!navigator.onLine) { setError('当前离线，请联网后手动继续。'); return }
+      if (!batch) {
+        try { validateInputs(inputs) } catch { setError('请检查日期、标题、标签或数量，最多 12 项，每项 12 步'); return }
+        if (sessionStorage.getItem(scope)) { close(); return }
+        const key=await repository.issueTaskBatch()
+        if (!alive()) return
+        if (sessionStorage.getItem(scope)) { close(); return }
+        batch={key,createdAt:new Date().toISOString(),inputs}
         try {
-          if (sessionStorage.getItem(scope)) { close(); return }
-          sessionStorage.setItem(scope,batch.key)
+          sessionStorage.setItem(scope,key)
+          if (sessionStorage.getItem(scope)!==key) throw Error()
         } catch { setError('浏览器无法记录批次号，本次未提交。请允许会话存储。'); return }
         setFrozen(batch)
+      } else {
+        if (sessionStorage.getItem(scope)!==batch.key) { close(); return }
+        const result=await repository.taskBatchReceipt(batch.key)
+        if (!alive() || sessionStorage.getItem(scope)!==batch.key) return
+        if (!result) { setError('暂未查到回执。请核对任务列表，勿重复创建。'); return }
+        if (result.status==='expired') { setError('批次已过期，无法再次提交。请先核对任务列表。'); return }
+        if (result.status==='created') {
+          if (result.ids.length!==batch.inputs.length) throw Error()
+          void qc.invalidateQueries({queryKey:taskKeys.all})
+          sessionStorage.removeItem(scope)
+          setSaved(batchRows(batch))
+          return
+        }
+        if (!retry) {
+          setRetry(true)
+          setError('尚未收到成功回执。可重试原批次，不会再次调用模型。')
+          return
+        }
       }
+      if (!navigator.onLine) { setError('当前离线，尚未提交。联网后请先核对。'); return }
       setChecking(false)
-      const tasks = await write.mutateAsync(batch)
+      submitted=true
+      await write.mutateAsync(batch)
+      if (!alive() || sessionStorage.getItem(scope)!==batch.key) return
       sessionStorage.removeItem(scope)
-      setSaved(tasks)
+      setSaved(batchRows(batch))
     } catch (e) {
-      const code=(e as {code?:string})?.code
-      const reason=(e as {message?:string})?.message
-      if (!frozen && (code==='42501'||code==='22008'||(code==='P0001' && reason?.startsWith('invalid ')))) {
-        sessionStorage.removeItem(scope)
-        setFrozen(undefined)
-        setError(code==='42501'?'当前账号无批量创建权限。':'校验未通过，请修改后再提交。')
-      } else setError('暂未确认是否已保存。重试会先核对回执，仅在未查到时重发原批次，不会再次调用模型。')
-    }
-    finally { lock.current=false; setChecking(false) }
+      if (!alive()) return
+      const {code,message}=(e ?? {}) as {code?:string;message?:string}
+      if (message==='conflict') setConflict(true)
+      if (!batch || (!frozen && submitted && (code==='42501'||code==='22008'||(code==='P0001' && message?.startsWith('invalid '))))) {
+        if (batch) {
+          try { if (sessionStorage.getItem(scope)===batch.key) sessionStorage.removeItem(scope) } catch { return setError('无法访问会话存储，请检查浏览器设置。') }
+          setFrozen(undefined)
+        }
+        setError(code==='42501'?'当前账号无批量创建权限。':message==='quota'?'签发额度已用完，请稍后再试。':
+          batch?'校验未通过，请修改后再提交。':'未能登记批次，本次未提交。请检查网络和会话存储。')
+      } else setError(code==='42501'?'权限已关闭，请核对任务列表。':
+        message==='conflict'?'批次内容冲突，请检查已保存的任务。':
+        message==='expired'?'批次已过期，请核对任务列表。':
+        '暂未确认是否已保存。请先核对回执，不会自动重发。')
+    } finally { lock.current=false; setChecking(false) }
   }
   const list = useRef<HTMLDivElement>(null)
   const issues = drafts.map(draftIssue)
@@ -174,8 +208,8 @@ export default function TaskReview({raw,asTags,initial,close,onSaved,demo,scope}
             {analysis.ordered && selected.length>1 && <p className="border-l-2 border-primary pl-3 text-sm">已按原文顺序排列，各项仍可单独完成。</p>}
             {!!unassigned.length && <p role="alert" className="break-all">请手动分配 {unassigned.map(n=>'#'+n+(attributes.includes(n)?'（属性）':'')).join(' ')}</p>}
             {!drafts.length && <p>未找到可执行事项，请返回核对原文。</p>}
-            {before && !frozen && <button className="h-11 underline" onClick={()=>{setDrafts(before); setBefore(undefined)}}>撤销拆分或合并</button>}
-            {drafts.map((d,i)=><DraftEditor today={today} key={d.id} draft={d} disabled={!!frozen} defaultDate={initial??date}
+            {before && !checking && !frozen && <button className="h-11 underline" onClick={()=>{setDrafts(before); setBefore(undefined)}}>撤销拆分或合并</button>}
+            {drafts.map((d,i)=><DraftEditor today={today} key={d.id} draft={d} disabled={!!frozen || checking} defaultDate={initial??date}
               duplicate={existing.some(t=>t.title===d.title.trim() && t.dueDate===d.date)}
               change={patch=>change(d.id,patch)}
               merge={i>0 && d.enabled && drafts[i-1].enabled ? ()=>void merge(i) : undefined}
@@ -192,8 +226,8 @@ export default function TaskReview({raw,asTags,initial,close,onSaved,demo,scope}
       {error && <p role="alert" className="max-h-[25dvh] overflow-y-auto text-sm text-destructive">{error}</p>}
       {!saved && <div className="flex shrink-0 flex-wrap gap-2 border-t pt-3">
         <Button className="h-11" variant="outline" disabled={write.isPending || checking} onClick={dismiss}>返回</Button>
-        {demo ? <span className="text-sm self-center flex-1">已选 {selected.length} 项，含 {stepCount} 个子任务</span> : analysis ? <Button className="min-h-11 h-auto flex-1 whitespace-normal py-2 max-[360px]:text-xs" disabled={invalid || write.isPending || checking} onClick={()=>void save()}>
-          {checking?'正在核对回执…':write.isPending?'保存中…':frozen?'核对并重试原批次':'创建 '+selected.length+' 项任务'+(stepCount?' · '+stepCount+' 步':'')}
+        {demo ? <span className="text-sm self-center flex-1">已选 {selected.length} 项，含 {stepCount} 个子任务</span> : analysis ? <Button className="min-h-11 h-auto flex-1 whitespace-normal py-2 max-[360px]:text-xs" disabled={conflict || invalid || write.isPending || checking} onClick={()=>void save()}>
+          {conflict?'返回后核对任务列表':write.isPending?'保存中…':checking?(frozen?'正在核对回执…':'正在登记批次…'):frozen?(retry?'重试原批次':'核对保存结果'):'创建 '+selected.length+' 项任务'+(stepCount?' · '+stepCount+' 步':'')}
         </Button> : <Button className="h-11 flex-1" disabled={working || raw.length>3000} onClick={()=>void request()}>{raw.length>3000?'请分段整理':working?'整理中…':attempted?'再次调用 DeepSeek':'同意并分析'}</Button>}
       </div>}
     </DialogContent>

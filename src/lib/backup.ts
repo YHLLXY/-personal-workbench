@@ -54,20 +54,64 @@ function validTasks(tasks: BackupTables['tasks']) {
   })
 }
 
-/** 导入前校验：app 防误导入他应用文件；version 必须匹配；12 张必需表均为数组。
- *  planItems（v1.35）是**可选表**——把它加进 TABLE_KEYS 会让所有旧备份文件被判 corrupt，
- *  所以这里只补缺省，不进必需清单。缺表 = 空表，靠这一条就够了，不写格式版本兼容层。 */
+export const backupLimit=8*1024*1024
+const text=(v:unknown)=>typeof v==='string'
+const list=(v:unknown)=>Array.isArray(v)&&v.every(text)
+const stamp=(v:unknown)=>typeof v==='string' && Number.isFinite(Date.parse(v))
+const int=(n:unknown)=>typeof n==='number' && Number.isInteger(n) && n>=-2147483648 && n<=2147483647
+const unique=(values:string[])=>new Set(values).size===values.length
+
+function validBusinessRows(t:BackupTables) {
+  const habits=new Set(t.habits.map(h=>h.id))
+  const folders=new Map(t.folders.map(f=>[f.id,f.parentId]))
+  const visited=new Set<string>()
+  for(const f of t.folders) {
+    const path=new Set<string>()
+    let key:string|null=f.id
+    while(key!==null && !visited.has(key)){
+      if(!folders.has(key) || path.has(key)) return false
+      path.add(key)
+      key=folders.get(key)!
+    }
+    for(const id of path) visited.add(id)
+  }
+  return t.habits.every(h=>nonBlank(h.name)&&text(h.icon)&&text(h.color)&&int(h.targetPerDay)&&typeof h.active==='boolean'&&stamp(h.createdAt))
+    && t.habitLogs.every(l=>habits.has(l.habitId)&&validDay(l.logDate)&&int(l.count))
+    && unique(t.habitLogs.map(l=>l.habitId+'/'+l.logDate))
+    && t.focusSessions.every(f=>stamp(f.startAt)&&int(f.minutes))
+    && t.exams.every(e=>nonBlank(e.title)&&validDay(e.examDate)&&stamp(e.createdAt))
+    && t.studyGoals.every(g=>nonBlank(g.title)&&int(g.progress)&&int(g.target)&&['active','done'].includes(g.status)
+      && (g.deadline==null||validDay(g.deadline))&&(g.completedAt==null||stamp(g.completedAt)))
+    && t.notes.every(n=>text(n.content)&&list(n.tags)&&typeof n.archived==='boolean'&&typeof n.pinned==='boolean'&&stamp(n.createdAt)&&stamp(n.updatedAt))
+    && t.folders.every(f=>nonBlank(f.name)&&int(f.sort))
+    && t.papers.every(p=>text(p.title)&&text(p.authors)&&['want','reading','done'].includes(p.status)&&stamp(p.createdAt)
+      && (p.tags==null||list(p.tags))&&(p.keywords==null||list(p.keywords))&&(p.finishedAt==null||stamp(p.finishedAt)))
+    && t.healthLogs.every(h=>validDay(h.logDate)&&['exercise','sleep','weight'].includes(h.type)&&Number.isFinite(h.value))
+    && unique(t.healthLogs.filter(h=>h.type!=='exercise').map(h=>h.logDate+'/'+h.type))
+    && t.reviews.every(r=>validDay(r.reviewDate)&&int(r.mood)&&stamp(r.updatedAt)
+      && [r.summary,r.planTomorrow,r.achievements,r.reflection,r.gratitude,r.learnings].every(text)
+      && (r.score==null||(int(r.score)&&r.score>=1&&r.score<=10)))
+    && unique(t.reviews.map(r=>r.reviewDate))
+    && t.growthActions.every(g=>int(g.no)&&int(g.sort)&&stamp(g.createdAt)&&['active','paused','done'].includes(g.status)
+      && [g.title,g.emoji,g.category,g.why,g.verify].every(text)&&list(g.steps)&&list(g.targets)
+      && (g.habitId===null||habits.has(g.habitId)))
+}
+
 export function validateBackup(raw: unknown): { ok: true; tables: BackupTables } | { ok: false; reason: 'not-workbench' | 'corrupt' } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, reason: 'corrupt' }
   const obj = raw as Record<string, unknown>
   if (obj.app !== BACKUP_APP) return { ok: false, reason: 'not-workbench' }
   if (obj.version !== BACKUP_VERSION || !obj.tables || typeof obj.tables !== 'object') return { ok: false, reason: 'corrupt' }
   const tables = obj.tables as Record<string, unknown>
-  for (const k of TABLE_KEYS) if (!Array.isArray(tables[k])) return { ok: false, reason: 'corrupt' }
+  if (Object.keys(tables).length!==13 || !Array.isArray(tables.planItems)) return {ok:false,reason:'corrupt'}
+  for (const rows of Object.values(tables)) {
+    if (!Array.isArray(rows) || rows.length>10000 || rows.some(r=>!r||typeof r!=='object'||'user_id' in r||'userId' in r)) return {ok:false,reason:'corrupt'}
+  }
+  for (const k of TABLE_KEYS) if (!Array.isArray(tables[k]) || !uniqueRows(tables[k])) return { ok: false, reason: 'corrupt' }
   if (!validTasks(tables.tasks as BackupTables['tasks']) ||
-    ('planItems' in tables && !Array.isArray(tables.planItems))) return { ok: false, reason: 'corrupt' }
-  const planItems = Array.isArray(tables.planItems) ? tables.planItems : []
-  if (planItems.some(row => !row || !validDay(row.planDate) || !nonBlank(row.taskId) || typeof row.title !== 'string')
+    !validBusinessRows(tables as unknown as BackupTables)) return { ok: false, reason: 'corrupt' }
+  const planItems = tables.planItems
+  if (planItems.some(row => !row || !validDay(row.planDate) || !nonBlank(row.taskId) || typeof row.title !== 'string' || !stamp(row.createdAt) || (row.doneAt!=null&&!stamp(row.doneAt)) || (row.movedTo!=null&&!validDay(row.movedTo)))
     || new Set(planItems.map(row => row.planDate + '/' + row.taskId)).size !== planItems.length) {
     return { ok: false, reason: 'corrupt' }
   }
@@ -86,7 +130,7 @@ export function backupFileName(d: Date = new Date()): string {
   return `workbench-backup-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`
 }
 
-/** 导出全部 10 张表并触发浏览器下载；失败抛错由调用方提示 */
+/** 导出全部 13 张表并触发浏览器下载；失败抛错由调用方提示 */
 export async function downloadBackupFile(): Promise<void> {
   const tables = await repository.exportAll()
   const file = buildBackup(tables, isCloudMode ? 'cloud' : 'local')

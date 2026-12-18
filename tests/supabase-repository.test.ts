@@ -81,8 +81,9 @@ const { insertCalls, upsertCalls, deleteCalls, updateCalls, mockTable, setRows }
   }
 })
 
+const restore=vi.hoisted(()=>vi.fn())
 vi.mock('@supabase/supabase-js', () => ({
-  createClient: vi.fn(() => ({ from: vi.fn((name: string) => mockTable(name)), auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'u1' } }, error: null }) } }) as unknown as SupabaseClient),
+  createClient: vi.fn(() => ({ rpc:restore, from: vi.fn((name: string) => mockTable(name)), auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'u1' } }, error: null }) } }) as unknown as SupabaseClient),
 }))
 
 import { SupabaseRepository } from '../src/lib/db/supabase-repository'
@@ -186,29 +187,25 @@ describe('SupabaseRepository', () => {
       expect(tables.studyGoals[0].title).toBe('背单词')
     })
 
-    it('importAll 每表先 delete().neq(id) 清空再 upsert，载荷 snake_case', async () => {
-      await repo.importAll({
-        tasks: [{ id: 't1', title: '任务', focus: false, priority: 'low', status: 'todo', dueDate: null, dueTime: null, tags: [], sort: 1, completedAt: null, createdAt: '2026-08-01T00:00:00.000Z' }],
-        planItems: [], habits: [], habitLogs: [], focusSessions: [], exams: [], studyGoals: [], notes: [], papers: [], folders: [], healthLogs: [], reviews: [], growthActions: [],
-      })
-      // 每张表都先清空（v1.35 起 13 张表，含 wb_plan_items）
-      expect(deleteCalls.length).toBe(13)
-      expect(deleteCalls[0]).toEqual({ table: 'wb_tasks', column: 'id', value: '' })
-      // tasks 表 upsert 载荷是 snake_case 列名
-      const tasksUpsert = upsertCalls.find(u => u.table === 'wb_tasks')
-      expect(tasksUpsert?.payload).toEqual([{ id: 't1', title: '任务', focus: false, priority: 'low', status: 'todo', due_date: null, due_time: null, tags: [], sort: 1, completed_at: null, created_at: '2026-08-01T00:00:00.000Z', repeat: null, checklist: null, note: null, goal_id: null, progress_amount: null }])
-      // 只有 tasks 有数据 → 只有 1 次 upsert（其余 10 张空表只清空不写入）
-      expect(upsertCalls.length).toBe(1)
+    it('云端导入只在单事务内提交完整快照，断线不另行清表',async()=>{
+      const {sample}=await import('./fixtures/snapshot')
+      restore.mockResolvedValueOnce({data:true})
+      await repo.importAll(sample)
+      const [name,{snapshot}]=restore.mock.calls.at(-1)!
+      expect(name).toBe('wb_restore_snapshot')
+      expect(Object.keys(snapshot)).toHaveLength(13)
+      expect(snapshot.wb_tasks[0]).toMatchObject({id:'t1',due_date:'2026-08-05'})
+      restore.mockResolvedValueOnce({error:{code:'network'}})
+      await expect(repo.importAll(sample)).rejects.toThrow('无法确认')
+      expect(restore).toHaveBeenCalledTimes(2)
+      expect(deleteCalls).toHaveLength(0)
+      expect(upsertCalls).toHaveLength(0)
     })
 
-    it('importAll 兼容旧备份：缺 studyGoals key 时按空表处理不报错', async () => {
-      // 旧备份文件没有 studyGoals key（10 张表）——tables[key] ?? [] 守卫必须兜住
-      const legacy = {
-        tasks: [], habits: [], habitLogs: [], focusSessions: [], exams: [], notes: [], papers: [], folders: [], healthLogs: [], reviews: [],
-      } as unknown as BackupTables
-      await repo.importAll(legacy)
-      expect(deleteCalls.length).toBe(13)
-      expect(upsertCalls.length).toBe(0)
+    it('缺表在发送请求前拒绝',async()=>{
+      restore.mockClear()
+      await expect(repo.importAll({tasks:[]} as unknown as BackupTables)).rejects.toThrow('缺少')
+      expect(restore).not.toHaveBeenCalled()
     })
 
     it('studyGoals 备份映射：createStudyGoal 载荷 + goalFromRow', async () => {

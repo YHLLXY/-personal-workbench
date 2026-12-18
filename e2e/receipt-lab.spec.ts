@@ -12,7 +12,7 @@ test('签发后同键重放、冲突、独立提交和响应丢失后只读恢�
   let drop=false
   try {
     await prepareLab(db)
-    await db.exec(`insert into lab.access(owner_id,writing) values('11111111-1111-4111-8111-111111111111',true);
+    await db.exec(`insert into wb_batch.access(owner_id,writing) values('11111111-1111-4111-8111-111111111111',true);
       set role authenticated; set test.uid='11111111-1111-4111-8111-111111111111';`)
     await ctx.route('**/*',async route=>{
       const req=route.request()
@@ -27,15 +27,15 @@ test('签发后同键重放、冲突、独立提交和响应丢失后只读恢�
       let answer
       if(action==='issue'){
         calls.issue++
-        answer=await db.query('select lab.issue() as result')
+        answer=await db.query('select public.wb_issue_batch_v2() as result')
       }else if(action==='lookup'){
         calls.lookup++
-        answer=await db.query('select lab.lookup($1) as result',[key])
+        answer=await db.query('select public.wb_lookup_batch_v2($1) as result',[key])
       }else{
         calls.submit++
         const rows=[{id:key+'-0',title,priority:'medium',status:'todo',focus:false,
           created_at:'2026-12-18T00:00:00.000Z',sort:22000000000000,tags:[],checklist:[]}]
-        try {answer=await db.query('select lab.submit($1,$2::jsonb) as result',[key,JSON.stringify(rows)])}
+        try {answer=await db.query('select public.wb_submit_batch_v2($1,$2::jsonb) as result',[key,JSON.stringify(rows)])}
         catch(e){
           if(e instanceof Error && e.message==='conflict')return route.fulfill({status:409,json:{error:'conflict'}})
           throw e
@@ -76,9 +76,9 @@ test('签发后同键重放、冲突、独立提交和响应丢失后只读恢�
     expect(calls).toEqual({issue:5,submit:7,lookup:1,unexpected:0})
     await db.exec('reset role')
     expect((await db.query(`select count(*)::int as tasks,
-      (select count(*)::int from lab.receipt) as receipts,
+      (select count(*)::int from wb_batch.receipt) as receipts,
       count(*) filter(where r.ids is null)::int as missing
-      from public.wb_tasks t left join lab.receipt r on t.id=any(r.ids) and t.user_id=r.uid`)).rows)
+      from public.wb_tasks t left join wb_batch.receipt r on t.id=any(r.ids) and t.user_id=r.uid`)).rows)
       .toEqual([{tasks:5,receipts:5,missing:0}])
   } finally {
     await ctx.close()

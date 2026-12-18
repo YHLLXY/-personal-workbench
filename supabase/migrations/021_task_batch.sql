@@ -1,16 +1,25 @@
--- 仅供内存契约测试，lab.clock 和 auth.uid() 均由测试进程提供。禁止部署。
--- 使用独立名称，不替换现有 RPC。
+-- 仅针对全新候选环境。默认无授权，用户在场审查后执行。
+begin;
 do $$ begin
-  if to_regclass('lab.clock') is null then raise exception 'test fixture required'; end if;
+  if to_regnamespace('wb_staging') is not null or exists (
+    select from pg_proc where pronamespace='public'::regnamespace
+    and proname in ('wb_create_task_batch','wb_task_batch_receipt')
+  ) then raise exception 'legacy task RPCs must not coexist'; end if;
 end $$;
+create schema if not exists wb_batch;
+revoke all on schema wb_batch from public, anon, authenticated;
+create table if not exists wb_batch.calls(uid uuid not null, at_time timestamptz not null);
+create or replace function wb_batch.now_at() returns timestamptz
+language sql set search_path='' as $$ select clock_timestamp() $$;
 
-create table lab.access (
+create table if not exists wb_batch.access (
   singleton boolean primary key default true check (singleton),
   owner_id uuid not null,
+  analysis boolean not null default false,
   writing boolean not null default false
 );
 
-create table lab.receipt (
+create table if not exists wb_batch.receipt (
   uid uuid not null,
   request uuid primary key default gen_random_uuid(),
   issued_at timestamptz not null,
@@ -21,53 +30,53 @@ create table lab.receipt (
     (committed_at is not null and digest is not null and octet_length(digest)=32 and
      ids is not null and cardinality(ids) between 1 and 12))
 );
-revoke all on all tables in schema lab from public, anon, authenticated;
+revoke all on all tables in schema wb_batch from public, anon, authenticated;
 
--- 实验库为单用户。锁住开关及授权行后取时，避免等待时跨过截止点。
-create function lab.authorize_write() returns timestamptz
+-- 工作台为单用户。锁住开关及授权行后取时，避免等待时跨过截止点。
+create or replace function wb_batch.authorize_write() returns timestamptz
 language plpgsql set search_path='' as $$
 begin
-  perform 1 from lab.access where owner_id=auth.uid() and writing for update;
+  perform 1 from wb_batch.access where owner_id=auth.uid() and writing for update;
   if not found then raise insufficient_privilege; end if;
-  return (select at_time from lab.clock);
+  return wb_batch.now_at();
 end $$;
 
-create function lab.issue() returns uuid
+create or replace function public.wb_issue_batch_v2() returns uuid
 language plpgsql security definer set search_path='' as $$
 declare
-  t timestamptz := lab.authorize_write();
+  t timestamptz := wb_batch.authorize_write();
   k uuid;
 begin
-  -- 按需回收，独立的定时清理仍需在生产评审中确定。
-  delete from lab.receipt where issued_at<=t-interval '168 hours';
+  -- 按需回收，管理员另行设置每小时执行 wb_batch.cleanup()。
+  perform wb_batch.cleanup();
   if (select count(*)>=256 or
       count(*) filter(where uid=auth.uid() and issued_at>t-interval '60 seconds')>=5 or
       count(*) filter(where uid=auth.uid() and committed_at is null and issued_at>t-interval '24 hours')>=8
-      from lab.receipt) then raise exception 'quota'; end if;
-  insert into lab.receipt(uid,issued_at) values(auth.uid(),t) returning request into k;
+      from wb_batch.receipt) then raise exception 'quota'; end if;
+  insert into wb_batch.receipt(uid,issued_at) values(auth.uid(),t) returning request into k;
   return k;
 end $$;
 
 -- 关闭新建后仍能核对本人批次。撤销授权则连查询也关闭。
-create function lab.lookup(k uuid) returns jsonb
+create or replace function public.wb_lookup_batch_v2(k uuid) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare
   t timestamptz;
-  r lab.receipt;
+  r wb_batch.receipt;
 begin
-  if not exists(select from lab.access where owner_id=auth.uid()) then raise insufficient_privilege; end if;
-  select at_time into t from lab.clock;
-  select * into r from lab.receipt where uid=auth.uid() and request=k;
+  if not exists(select from wb_batch.access where owner_id=auth.uid()) then raise insufficient_privilege; end if;
+  t:=wb_batch.now_at();
+  select * into r from wb_batch.receipt where uid=auth.uid() and request=k;
   if not found or t>=r.issued_at+interval '168 hours' then return null; end if;
   if r.committed_at is not null then return jsonb_build_object('status','created','ids',r.ids); end if;
   return jsonb_build_object('status',case when t>=r.issued_at+interval '24 hours' then 'expired' else 'pending' end);
 end $$;
 
-create function lab.submit(k uuid, payload jsonb) returns jsonb
+create or replace function public.wb_submit_batch_v2(k uuid, payload jsonb) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare
-  t timestamptz := lab.authorize_write();
-  r lab.receipt;
+  t timestamptz := wb_batch.authorize_write();
+  r wb_batch.receipt;
   item jsonb;
   step jsonb;
   normalized jsonb := '[]';
@@ -76,7 +85,7 @@ declare
   ids_in_order text[] := '{}';
   h bytea;
 begin
-  select * into r from lab.receipt where uid=auth.uid() and request=k for update;
+  select * into r from wb_batch.receipt where uid=auth.uid() and request=k for update;
   if not found then raise exception 'unknown'; end if;
   if t>=r.issued_at+interval '24 hours' then raise exception 'expired'; end if;
   if payload is null or jsonb_typeof(payload)<>'array' or jsonb_array_length(payload) not between 1 and 12
@@ -125,10 +134,45 @@ begin
   insert into public.wb_tasks(id,user_id,title,priority,status,sort,focus,created_at,tags,checklist,due_date,due_time)
     select x.id,auth.uid(),x.title,x.priority,x.status,x.sort,x.focus,x.created_at,x.tags,x.checklist,x.due_date,x.due_time
     from jsonb_populate_recordset(null::public.wb_tasks,normalized) x;
-  update lab.receipt set committed_at=t,digest=h,ids=ids_in_order where request=k and uid=auth.uid();
+  update wb_batch.receipt set committed_at=t,digest=h,ids=ids_in_order where request=k and uid=auth.uid();
   return jsonb_build_object('status','created','ids',ids_in_order);
 end $$;
 
-revoke execute on all functions in schema lab from public, anon, authenticated;
-grant usage on schema lab to authenticated;
-grant execute on function lab.issue(), lab.lookup(uuid), lab.submit(uuid,jsonb) to authenticated;
+
+create or replace function wb_batch.cleanup() returns void
+language plpgsql set search_path='' as $$
+declare t timestamptz:=wb_batch.now_at();
+begin
+  delete from wb_batch.receipt where issued_at<=t-interval '168 hours';
+  delete from wb_batch.calls where at_time<=t-interval '24 hours';
+end $$;
+
+create or replace function public.wb_task_ai_ready() returns boolean
+language sql stable security definer set search_path='' as $$
+  select exists(select from wb_batch.access where owner_id=auth.uid() and analysis and writing)
+$$;
+create or replace function public.wb_claim_task_analysis() returns boolean
+language plpgsql security definer set search_path='' as $$
+declare t timestamptz;
+begin
+  perform 1 from wb_batch.access where owner_id=auth.uid() and analysis for update;
+  if not found then return false; end if;
+  t:=wb_batch.now_at();
+  delete from wb_batch.calls where at_time<=t-interval '24 hours';
+  if (select count(*)>=30 or count(*) filter(where at_time>t-interval '60 seconds')>=5
+      from wb_batch.calls where uid=auth.uid()) then return false; end if;
+  insert into wb_batch.calls(uid,at_time) values(auth.uid(),t);
+  return true;
+end $$;
+
+alter table wb_batch.calls enable row level security;
+alter table wb_batch.access enable row level security;
+alter table wb_batch.receipt enable row level security;
+revoke execute on all functions in schema wb_batch from public, anon, authenticated;
+revoke all on function public.wb_issue_batch_v2(), public.wb_lookup_batch_v2(uuid),
+  public.wb_submit_batch_v2(uuid,jsonb), public.wb_task_ai_ready(), public.wb_claim_task_analysis()
+  from public, anon, authenticated;
+grant execute on function public.wb_issue_batch_v2(), public.wb_lookup_batch_v2(uuid),
+  public.wb_submit_batch_v2(uuid,jsonb), public.wb_task_ai_ready(), public.wb_claim_task_analysis()
+  to authenticated;
+commit;

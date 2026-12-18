@@ -9,21 +9,26 @@ export function PendingReceipt({scope,batchKey,finish}:{scope:string;batchKey:st
   const query=useQuery({
     queryKey:['task-batch-receipt',scope,batchKey],
     queryFn:async()=>{
-      const ids=await repository.taskBatchReceipt(batchKey)
-      if (ids) await qc.invalidateQueries({queryKey:taskKeys.all})
-      return ids
+      const receipt=await repository.taskBatchReceipt(batchKey)
+      if (receipt?.status==='created') await qc.invalidateQueries({queryKey:taskKeys.all})
+      return receipt
     },
-    retry:false,refetchOnWindowFocus:false,
+    retry:false,refetchOnReconnect:false,networkMode:"always",gcTime:0,refetchOnWindowFocus:false,
   })
+  const saved=!query.isError && query.data?.status==='created' ? query.data.ids : null
   async function dismiss(){
-    if (query.data || await confirm({title:'停止核对这次保存？',description:'请求可能仍在处理中。请先检查任务列表，重复创建可能产生两份任务。停止核对不会撤销保存。',confirmLabel:'已检查，停止核对'})) finish()
+    if (saved || await confirm({title:'停止核对这次保存？',description:'请求可能仍在处理中。请先检查任务列表，重复创建可能产生两份任务。停止核对不会撤销保存。',confirmLabel:'已检查，停止核对'})) finish()
   }
   return <section aria-label="上次保存" className="mt-2 rounded-xl border bg-card px-3 py-2 text-sm">
-    <p role="status">{query.isFetching?'正在核对是否已保存…':query.data?
-      '上次已创建 '+query.data.length+' 项。后续编辑和删除均保留。':query.isError?'暂时无法核对，请检查网络后重试。':'暂未查到回执，保存可能仍在进行，请勿重复创建。'}</p>
+    <p role="status">{query.isFetching?'正在核对是否已保存…':saved?
+      '上次已创建 '+saved.length+' 项。后续编辑和删除均保留。':query.isError?
+        ((query.error as {code?:string}).code==='42501'?'当前账号没有查询权限。':'暂时无法核对，请检查网络后重试。'):
+        query.data?.status==='expired'?'上次批次已过期，请核对任务列表。':
+        query.data?.status==='pending'?'仍在等待提交结果。离开原页面后只能核对，不会重发。':
+        '暂未查到回执，请检查任务列表，勿重复创建。'}</p>
     <div className="flex gap-4">
-      {!query.data && <button className="min-h-11 text-primary" disabled={query.isFetching} onClick={()=>void query.refetch()}>核对保存结果</button>}
-      <button className="min-h-11" disabled={query.isFetching} onClick={()=>void dismiss()}>{query.data?'知道了':'停止核对'}</button>
+      {!saved && <button className="min-h-11 text-primary" disabled={query.isFetching} onClick={()=>void query.refetch()}>核对保存结果</button>}
+      <button className="min-h-11" disabled={query.isFetching} onClick={()=>void dismiss()}>{saved?'知道了':'停止核对'}</button>
     </div>
   </section>
 }

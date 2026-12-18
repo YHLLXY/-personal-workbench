@@ -24,7 +24,20 @@ export async function prepareLab(db:PGlite){
     if (!ddl) throw Error('missing task columns in '+file)
     await db.exec(ddl.join('\n'))
   }
-  await db.exec(migration('019_plan_items'))
-  await db.exec('grant select,insert,update,delete on public.wb_tasks, public.wb_plan_items to authenticated')
-  await db.exec(sql('./receipt-lab.sql'))
+  for (const name of ['002_add_folders','005_review_rich','006_study_goals','008_growth_actions','010_note_multi_tags','013_health_logs_dedupe','019_plan_items','020_study_links']) {
+    await db.exec(migration(name))
+  }
+  for(const name of ['003_reminders','009_goal_note_paper_batch']){
+    const ddl=migration(name).match(/^alter table public\.wb_(?:exams|study_goals|notes|papers) [^;]+;/gm)
+    if (!ddl) throw Error(name)
+    await db.exec(ddl.join('\n'))
+  }
+  await db.exec('grant select,insert,update,delete on all tables in schema public to authenticated')
+  const candidate=migration('021_task_batch')
+  await db.exec(candidate)
+  await db.exec(candidate)
+  await db.exec(migration('022_atomic_restore'))
+  await db.exec(migration('022_atomic_restore'))
+  await db.exec(`create or replace function wb_batch.now_at() returns timestamptz
+    language sql set search_path='' as $$ select at_time from lab.clock $$`)
 }

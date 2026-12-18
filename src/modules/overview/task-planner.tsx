@@ -88,7 +88,8 @@ function ScopedQuickTask({today,initial,onSaved,scope}:{
       </div>}
     </form>
     {pending && <PendingReceipt scope={scope} batchKey={pending} finish={()=>{
-      if (sessionStorage.getItem(scope)===pending) sessionStorage.removeItem(scope)
+      try { if (sessionStorage.getItem(scope)===pending) sessionStorage.removeItem(scope) }
+      catch { toast.error('无法清除核对记录，请检查会话存储。'); return }
       setPending(readPending())
     }}/>}
     {review && <Suspense fallback={<p role="status">正在打开整理预览…</p>}>

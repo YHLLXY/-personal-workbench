@@ -1,4 +1,4 @@
-import { batchRows, receiptIds, type TaskBatch } from './task-batch'
+import { batchRows, batchKey, receiptIds, type BatchReceipt, type TaskBatch } from './task-batch'
 import { applyTaskPatch, taskCompletionTime, bakeTaskSort, genId, type PlanItem, type PlanItemInput, type WorkbenchRepository, type Task, type TaskInput, type Habit, type HabitLog, type FocusSession, type Exam, type ExamInput, type Note, type Paper, type HealthLog, type HealthLogInput, type Review, type StudyGoal, type StudyGoalInput, type Folder, type FolderInput, type BackupTables, type Subscriptions, type Reminder, type PushSubscriptionRow, type ChannelConfigs, type GrowthAction, type GrowthActionInput, type DailyReport, todayStr } from './types'
 import { assertNoCycle } from './folder-tree'
 import { trimPlanItems } from '../day-plan'
@@ -35,6 +35,18 @@ function defined<T extends object>(obj: T): Partial<T> {
   return out
 }
 
+const ledger = PREFIX+'batch-v2:'
+const day = 86400000
+type Registration = {at:number;status:'pending'|'writing'|'created';ids?:string[];digest?:string}
+function registration(path:string):Registration|null {
+  const r=JSON.parse(localStorage.getItem(path) ?? 'null')
+  if (!r) return null
+  if (!Number.isSafeInteger(r.at) || r.at>Date.now() || !['pending','writing','created'].includes(r.status)) throw Error('批次记录异常')
+  if (Date.now()-r.at<7*day) return r
+  localStorage.removeItem(path)
+  return null
+}
+
 export class LocalRepository implements WorkbenchRepository {
   async listTasks() {
     return taskAccess(() => {
@@ -47,42 +59,47 @@ export class LocalRepository implements WorkbenchRepository {
       return tasks.sort((a, b) => b.sort - a.sort) // 与云端 listTasks .order('sort', {ascending:false}) 对齐
     })
   }
-  async taskBatchReceipt(key:string) {
-    return taskAccess(() => {
-      return receiptIds(key,JSON.parse(localStorage.getItem(PREFIX+'receipt:'+key) ?? 'null'))
+  async issueTaskBatch() {
+    return taskAccess(()=>{
+      const entries=Object.keys(localStorage).filter(k=>k.startsWith(ledger)).map(registration)
+        .filter((r):r is Registration=>!!r)
+      const at=Date.now()
+      if (entries.length>=256 || entries.filter(r=>at-r.at<60000).length>=5 ||
+          entries.filter(r=>r.status!=='created' && at-r.at<day).length>=8) throw Error('quota')
+      const key=crypto.randomUUID()
+      localStorage.setItem(ledger+key,JSON.stringify({at,status:'pending'}))
+      return key
+    })
+  }
+  async taskBatchReceipt(key:string):Promise<BatchReceipt> {
+    return taskAccess(()=>{
+      const r=registration(ledger+batchKey(key))
+      if (!r || r.status==='writing') return null
+      if (r.status==='pending') return {status:Date.now()-r.at>=day?'expired':'pending'}
+      return {status:'created',ids:receiptIds(key,{status:r.status,ids:r.ids})!}
     })
   }
   async createTaskBatch(batch: TaskBatch) {
-    const rows = batchRows(batch)
-    const bytes = new TextEncoder().encode(JSON.stringify(rows))
-    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).join('.')
-    return taskAccess(() => {
-      const key = PREFIX+'receipt:'+batch.key
-      const prior = JSON.parse(localStorage.getItem(key) ?? 'null')
-      if (receiptIds(batch.key,prior)) {
-        if (prior.digest !== digest) throw new Error('批次已变化')
-        return rows
+    const rows=batchRows(batch)
+    const bytes=new TextEncoder().encode(JSON.stringify(rows))
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).join('.')
+    return taskAccess(()=>{
+      const path=ledger+batch.key
+      const r=registration(path)
+      if (!r || r.status==='writing') throw Error('unknown')
+      if (Date.now()-r.at>=day) throw Error('expired')
+      const ids=rows.map(t=>t.id)
+      if (r.status==='created') {
+        if (r.digest!==digest || receiptIds(batch.key,{status:r.status,ids:r.ids})?.length!==ids.length) throw Error('conflict')
+        return ids
       }
-      // 备份只含任务。仅精确匹配相同批次行，禁止前缀碰撞。
-      const raw = localStorage.getItem(PREFIX+'tasks')
-      const existing:Task[] = JSON.parse(raw ?? '[]')
-      const previous = existing.filter(t=>t.id.startsWith(batch.key+'-') && /^\d+$/.test(t.id.slice(batch.key.length+1)))
-      // 导出会按优先级重排，恢复后用 ID 对齐，仍逐字段核验。
-      if (previous.length && (previous.length !== rows.length ||
-        rows.some(row => JSON.stringify(previous.find(t => t.id === row.id)) !== JSON.stringify(row)))) {
-        throw new Error('批次已变化')
-      }
-      if (!previous.length) write('tasks',[...rows,...existing])
-      try {
-        localStorage.setItem(key,JSON.stringify({status:'created',ids:rows.map(r=>r.id),digest}))
-      } catch (err) {
-        if (!previous.length) {
-          if (raw===null) localStorage.removeItem(PREFIX+'tasks')
-          else localStorage.setItem(PREFIX+'tasks',raw)
-        }
-        throw err
-      }
-      return rows
+      const existing=read<Task>('tasks')
+      if (existing.some(t=>ids.includes(t.id))) throw Error('conflict')
+      // 两次本地写入之间中断时保持未知，禁止以 pending 重发已删任务。
+      localStorage.setItem(path,JSON.stringify({at:r.at,status:'writing'}))
+      write('tasks',[...rows,...existing])
+      localStorage.setItem(path,JSON.stringify({at:r.at,status:'created',ids,digest}))
+      return ids
     })
   }
   async createTask(input: TaskInput) {

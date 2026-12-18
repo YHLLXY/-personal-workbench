@@ -11,7 +11,7 @@ import { useAuth } from '@/app/auth'
 import { isCloudMode, repository } from '@/lib/db'
 import { getSupabaseClient } from '@/lib/db/supabase-client'
 import { AVATAR_COLORS } from '@/lib/profile'
-import { validateBackup, formatBytes, downloadBackupFile, markBackupDone, backupAgeDays, backupAgeLabel } from '@/lib/backup'
+import { backupLimit, validateBackup, formatBytes, downloadBackupFile, markBackupDone, backupAgeDays, backupAgeLabel } from '@/lib/backup'
 import { taskCompletionRate, totalFocusMinutes, formatMinutes, activeNoteCount, buildWeeklyTrend } from '@/lib/stats'
 import { streakMilestone } from '@/lib/celebrate'
 import { todayStr } from '@/lib/db/types'
@@ -254,6 +254,7 @@ function AppearanceSection() {
 }
 
 function DataSection() {
+  const [importing,setImporting]=useState(false)
   const qc = useQueryClient()
   const [usage, setUsage] = useState<string | null>(null)
   const [lastBackup, setLastBackup] = useState<number | null>(() => backupAgeDays(localStorage.getItem('wb:last-backup')))
@@ -282,12 +283,16 @@ function DataSection() {
   async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     e.target.value = '' // 允许重复选择同一文件
-    if (!file) return
+    if (!file || importing) return
+    if (file.size>backupLimit) { toast.error('备份超过 8 MiB，未导入。'); return }
     let parsed: unknown
     try { parsed = JSON.parse(await file.text()) } catch { toast.error('文件格式已损坏'); return }
     const v = validateBackup(parsed)
-    if (!v.ok) { toast.error(v.reason === 'not-workbench' ? '这不是工作台的备份文件' : '文件格式已损坏'); return }
-    if (!window.confirm('导入将覆盖当前全部数据，不可撤销。确定继续？')) return
+    if (!v.ok) { toast.error(v.reason === 'not-workbench' ? '这不是工作台的备份文件' : '备份缺表、格式异常或超出限制。未覆盖数据。'); return }
+    const count=Object.values(v.tables).reduce((sum,rows)=>sum+rows.length,0)
+    if (!count) { toast.error('备份没有数据，已停止覆盖。'); return }
+    if (!window.confirm('将用 '+count+' 条记录（含 '+v.tables.tasks.length+' 项待办）覆盖'+(isCloudMode?'云端当前账号':'此设备')+'的 13 张业务表。请先导出当前数据。确定继续？')) return
+    setImporting(true)
     try {
       await repository.importAll(v.tables)
       qc.invalidateQueries()
@@ -295,7 +300,7 @@ function DataSection() {
     } catch (err) {
       const isQuota = err instanceof DOMException && err.name === 'QuotaExceededError'
       toast.error(isQuota ? '存储空间不足，建议清理由旧数据或改用云端模式' : `导入失败：${err instanceof Error ? err.message : '未知错误'}`)
-    }
+    } finally { setImporting(false) }
   }
 
   return (
@@ -317,13 +322,13 @@ function DataSection() {
           <Upload className="size-4 shrink-0 text-primary-ink" strokeWidth={1.7} />
           <div className="min-w-0 flex-1">
             <div className="text-sm">导入恢复</div>
-            <p className="mt-0.5 text-xs text-muted-foreground">备份文件会覆盖当前全部数据，也可用于本地 ↔ 云端迁移</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">{isCloudMode?'仅限授权恢复窗口，覆盖本人 13 张业务表。':'将覆盖本机 13 张业务表。'}请先导出，文件上限 8 MiB。</p>
           </div>
           {/* relative：sr-only 是 absolute，无 positioned 祖先时会以文档为基准撑出页面级滚动（v1.24 壳层滚动 bug 根因） */}
           <label className="relative cursor-pointer">
             <span className="sr-only">选择备份文件</span>
-            <input type="file" accept=".json" className="hidden" onChange={handleImportFile} />
-            <Button type="button" variant="outline" size="sm" tabIndex={-1}>导入</Button>
+            <input type="file" accept=".json" className="hidden" disabled={importing} onChange={handleImportFile} />
+            <Button type="button" variant="outline" size="sm" disabled={importing} tabIndex={-1}>{importing?'恢复中…':'导入'}</Button>
           </label>
         </div>
         <div className="flex items-center gap-3 px-4 py-3">

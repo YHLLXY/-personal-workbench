@@ -64,8 +64,9 @@ it('仅发送白名单字段，一次分析无任务写入，截断不重试',as
 it('批次保存后备份再恢复，子项保留',async()=>{
   localStorage.clear()
   const repo=new LocalRepository()
-  const batch={key:'batch-restore',createdAt:new Date().toISOString(),inputs:[draftTask(draftOf(example,null,'2026-12-13',[]))]}
-  const rows=await repo.createTaskBatch(batch)
+  const batch={key:await repo.issueTaskBatch(),createdAt:new Date().toISOString(),inputs:[draftTask(draftOf(example,null,'2026-12-13',[]))]}
+  await repo.createTaskBatch(batch)
+  const rows=await repo.listTasks()
   const backup=await repo.exportAll()
   localStorage.clear()
   await repo.importAll(backup)
@@ -189,11 +190,12 @@ it('单一成果中的步骤不会变成多个任务的前置提示',()=>{
 it('混合优先级的批次导出恢复后按编号核验原批次，保留用户任务字段',async()=>{
   localStorage.clear()
   const repo=new LocalRepository()
-  const batch={key:'backup-ordered',createdAt:'2026-12-18T12:00:00Z',inputs:[
+  const batch={key:await repo.issueTaskBatch(),createdAt:'2026-12-18T12:00:00.000Z',inputs:[
     {title:'一',priority:'low' as const,tags:['原稿'],focus:true,dueDate:'2026-12-20',dueTime:'09:20',checklist:[{id:'a',text:'整理',done:false}]},
     {title:'二',priority:'high' as const},
   ]}
-  const rows=await repo.createTaskBatch(batch)
+  await repo.createTaskBatch(batch)
+  const rows=await repo.listTasks()
   const {buildBackup,validateBackup}=await import('../src/lib/backup')
   const json=JSON.stringify(buildBackup(await repo.exportAll(),'local'))
   expect(json).not.toMatch(/receipt|digest|access_token|evidence|refresh_token|api_key/i)
@@ -201,9 +203,10 @@ it('混合优先级的批次导出恢复后按编号核验原批次，保留用�
   if(!check.ok) throw Error('backup invalid')
   localStorage.clear()
   await repo.importAll(check.tables)
-  expect(await repo.createTaskBatch(batch)).toEqual(rows)
+  await expect(repo.createTaskBatch(batch)).rejects.toThrow('unknown')
+  expect(await repo.listTasks()).toEqual(rows)
   expect(await repo.listTasks()).toHaveLength(2)
-  expect(await repo.taskBatchReceipt(batch.key)).toEqual(rows.map(r=>r.id))
+  expect(await repo.taskBatchReceipt(batch.key)).toBeNull()
   await expect(repo.createTaskBatch({...batch,inputs:[{title:'不同'}]})).rejects.toThrow()
 })
 
@@ -217,7 +220,8 @@ it('离线点击分析不请求会话或模型',async()=>{
 it('备份恢复保留完成状态和已完成步骤，不把回执带到新设备',async()=>{
   const repo=new LocalRepository()
   localStorage.clear()
-  const [task]=await repo.createTaskBatch({key:'done-restore',createdAt:new Date().toISOString(),inputs:[draftTask(draftOf(example,null,'2026-12-13',[]))]})
+  await repo.createTaskBatch({key:await repo.issueTaskBatch(),createdAt:new Date().toISOString(),inputs:[draftTask(draftOf(example,null,'2026-12-13',[]))]})
+  const [task]=await repo.listTasks()
   const done=await repo.updateTask(task.id,{status:'done',checklist:task.checklist?.map(s=>({...s,done:true}))})
   const {buildBackup,validateBackup}=await import('../src/lib/backup')
   const backup=validateBackup(JSON.parse(JSON.stringify(buildBackup(await repo.exportAll(),'local'))))
@@ -225,5 +229,5 @@ it('备份恢复保留完成状态和已完成步骤，不把回执带到新设�
   localStorage.clear()
   await repo.importAll(backup.tables)
   expect(await repo.listTasks()).toEqual([done])
-  expect(await repo.taskBatchReceipt('done-restore')).toBeNull()
+  expect(await repo.taskBatchReceipt(task.id.slice(0,-2))).toBeNull()
 })

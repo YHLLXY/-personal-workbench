@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { sample } from './fixtures/snapshot'
 import { recoveryAction } from './fixtures/recovery-action'
 import { prepareLab } from './fixtures/prepare-lab'
 import { PGlite } from '@electric-sql/pglite'
@@ -23,7 +24,7 @@ beforeAll(async()=>{
 afterAll(async()=>{vi.unstubAllGlobals();await db.close()})
 beforeEach(async()=>{
   network.mockClear()
-  await db.exec(`begin; insert into lab.access(owner_id,writing) values('${a}',true)`)
+  await db.exec(`begin; insert into wb_batch.access(owner_id,writing) values('${a}',true)`)
   await login(a)
 })
 afterEach(async()=>{
@@ -45,9 +46,9 @@ async function value<T>(statement:string,args:unknown[]=[]){
   const {rows}=await db.query<{v:T}>('select (select '+statement+') as v',args)
   return rows[0].v
 }
-const issue=()=>value<string>('lab.issue()')
-const lookup=(key:string)=>value<unknown>('lab.lookup($1)',[key])
-const submit=(key:string,rows:unknown)=>value<unknown>('lab.submit($1,$2::jsonb)',[key,JSON.stringify(rows)])
+const issue=()=>value<string>('public.wb_issue_batch_v2()')
+const lookup=(key:string)=>value<unknown>('public.wb_lookup_batch_v2($1)',[key])
+const submit=(key:string,rows:unknown)=>value<unknown>('public.wb_submit_batch_v2($1,$2::jsonb)',[key,JSON.stringify(rows)])
 const count=()=>value<number>('count(*)::int from public.wb_tasks')
 async function rejected(operation:()=>Promise<unknown>,reason:RegExp){
   await db.exec('savepoint attempt')
@@ -66,9 +67,9 @@ async function wire(key:string){
   rpc.mockResolvedValueOnce({error:new Error('captured')})
   await expect(new SupabaseRepository().createTaskBatch(batch)).rejects.toThrow('captured')
   const [name,params]=rpc.mock.calls.at(-1)!
-  expect(name).toBe('wb_create_task_batch')
-  expect(params.p_request).toBe(key)
-  const payload:Wire[]=params.p_rows
+  expect(name).toBe('wb_submit_batch_v2')
+  expect(params.k).toBe(key)
+  const payload:Wire[]=params.payload
   const ids=batchRows(batch).map(row=>row.id)
   expect(payload.map(row=>row.id)).toEqual(ids)
   return {payload,ids}
@@ -85,10 +86,10 @@ it('签发与提交分离，空登记无任务，回执仅包含有序 ID',async
   expect(await lookup(key)).toEqual(answer)
   expect(await count()).toBe(2)
   await db.exec('reset role')
-  const row=await value<Record<string,unknown>>('to_jsonb(r) from lab.receipt r')
+  const row=await value<Record<string,unknown>>('to_jsonb(r) from wb_batch.receipt r')
   expect(Object.keys(row).sort()).toEqual(['committed_at','digest','ids','issued_at','request','uid'])
   expect(JSON.stringify(row)).not.toMatch(/合成|步骤|测试标签/)
-  expect(await value<number>('octet_length(digest) from lab.receipt')).toBe(32)
+  expect(await value<number>('octet_length(digest) from wb_batch.receipt')).toBe(32)
 })
 
 it('响应丢失后核对，编辑和删除后再查或同键重放均不重建',async()=>{
@@ -122,8 +123,8 @@ it('账号隔离、匿名、撤权及关闭写入时的只读回滚',async()=>{
   const key=await issue(), empty=await issue()
   const {payload}=await wire(key)
   const answer=await submit(key,payload)
-  await rejected(()=>value('count(*) from lab.receipt'),/permission denied/)
-  await rejected(()=>value('lab.authorize_write()'),/permission denied/)
+  await rejected(()=>value('count(*) from wb_batch.receipt'),/permission denied/)
+  await rejected(()=>value('wb_batch.authorize_write()'),/permission denied/)
   await login(b)
   expect(await count()).toBe(0)
   await rejected(issue,/insufficient_privilege|permission denied/)
@@ -134,13 +135,13 @@ it('账号隔离、匿名、撤权及关闭写入时的只读回滚',async()=>{
   await rejected(()=>lookup(key),/permission denied/)
   await rejected(()=>submit(key,payload),/permission denied/)
   await login(a)
-  await admin('update lab.access set writing=false')
+  await admin('update wb_batch.access set writing=false')
   await rejected(issue,/insufficient_privilege|permission denied/)
   const draft=await wire(empty)
   await rejected(()=>submit(empty,draft.payload),/insufficient_privilege|permission denied/)
   expect(await lookup(key)).toEqual(answer)
   expect(await count()).toBe(2)
-  await admin("update lab.access set owner_id='"+b+"', writing=true")
+  await admin("update wb_batch.access set owner_id='"+b+"', writing=true")
   await rejected(()=>lookup(key),/insufficient_privilege|permission denied/)
   await login(b)
   expect(await lookup(key)).toBeNull()
@@ -178,7 +179,7 @@ it.each([-1,0,1])('签发后 7 天偏移 %i 秒，清理后原键绝不补建',a
   await rejected(()=>submit(key,payload),offset<0?/expired/:/unknown/)
   expect(await count()).toBe(2)
   await db.exec('reset role')
-  expect(await value<number>('count(*)::int from lab.receipt where request=$1',[key])).toBe(offset<0?1:0)
+  expect(await value<number>('count(*)::int from wb_batch.receipt where request=$1',[key])).toBe(offset<0?1:0)
 })
 
 it('签发响应丢失不写任务，滚动频率与有效未决上限独立',async()=>{
@@ -194,7 +195,7 @@ it('签发响应丢失不写任务，滚动频率与有效未决上限独立',as
 })
 
 it('总存量用尽拒绝签发，过期回收后恢复',async()=>{
-  await admin("insert into lab.receipt(uid,issued_at) select auth.uid(),at_time-interval '48 hours' from lab.clock,generate_series(1,256)")
+  await admin("insert into wb_batch.receipt(uid,issued_at) select auth.uid(),at_time-interval '48 hours' from lab.clock,generate_series(1,256)")
   await rejected(issue,/quota/)
   await at(5*day)
   expect(await issue()).toBeTruthy()
@@ -237,16 +238,16 @@ it('第二行主键冲突导致数据库报错，第一行和回执一起回滚'
   expect(await count()).toBe(2)
 })
 
-it('旧仓储不能把新版回执直接当完整行，必须阻止混合发布',async()=>{
+it('云端提交与查询均验证最小回执',async()=>{
   const key=await issue()
   const {payload,ids}=await wire(key)
   const result=await submit(key,payload)
   rpc.mockResolvedValueOnce({data:result,error:null})
   await expect(new SupabaseRepository().createTaskBatch({
     key,createdAt:start,inputs:[{title:'合成甲'},{title:'合成乙'}],
-  })).rejects.toThrow('等待核对批次回执')
+  })).resolves.toEqual(ids)
   rpc.mockResolvedValueOnce({data:result,error:null})
-  expect(await new SupabaseRepository().taskBatchReceipt(key)).toEqual(ids)
+  expect(await new SupabaseRepository().taskBatchReceipt(key)).toEqual(result)
   expect(await count()).toBe(2)
 })
 
@@ -292,7 +293,7 @@ it('空库恢复任务与计划，第二表约束失败时由同一事务恢复�
 it('最小回执写入本身失败也不能留下任何任务',async()=>{
   const key=await issue()
   const {payload}=await wire(key)
-  await admin('alter table lab.receipt add constraint simulate_failure check (committed_at is null)')
+  await admin('alter table wb_batch.receipt add constraint simulate_failure check (committed_at is null)')
   await rejected(()=>submit(key,payload),/simulate_failure/)
   expect(await lookup(key)).toEqual({status:'pending'})
   expect(await count()).toBe(0)
@@ -367,7 +368,7 @@ it('手动任务不受批次写入开关影响，关闭期间保留已有任务�
   const key=await issue()
   const {payload}=await wire(key)
   const saved=await submit(key,payload)
-  await admin('update lab.access set writing=false')
+  await admin('update wb_batch.access set writing=false')
   await db.exec("insert into public.wb_tasks(id,title) values('manual','手动任务')")
   expect(await count()).toBe(3)
   expect(await lookup(key)).toEqual(saved)
@@ -385,4 +386,98 @@ it('服务端清理后异步返回原请求仍不能写入，下一次签发使�
   expect(await lookup(key)).toBeNull()
   expect(await lookup(fresh)).toEqual({status:'pending'})
   expect(await count()).toBe(0)
+})
+
+it('分析开关、滚动窗口和私有清理不影响手动任务',async()=>{
+  const claim=()=>value<boolean>('public.wb_claim_task_analysis()')
+  expect(await claim()).toBe(false)
+  await admin('update wb_batch.access set analysis=true')
+  expect(await value('public.wb_task_ai_ready()')).toBe(true)
+  for(let i=0;i<6;i++){
+    await at(i*60)
+    for(let j=0;j<5;j++)expect(await claim()).toBe(true)
+    expect(await claim()).toBe(false)
+  }
+  await at(600)
+  expect(await claim()).toBe(false)
+  await at(day)
+  expect(await claim()).toBe(true)
+  await rejected(()=>value('wb_batch.cleanup()'),/permission denied/)
+  const key=await issue()
+  await at(day*8)
+  await admin('select wb_batch.cleanup()')
+  expect(await lookup(key)).toBeNull()
+  await db.exec('reset role')
+  expect(await value('count(*)::int from wb_batch.calls')).toBe(0)
+  expect(await value('count(*)::int from wb_batch.receipt')).toBe(0)
+})
+
+it('13 表整批恢复、末表失败回滚、授权一次有效，另一账号与最小回执不变',async()=>{
+  const key=await issue()
+  const original=await submit(key,(await wire(key)).payload)
+  await login(b)
+  await db.exec("insert into public.wb_tasks(id,title) values('other','乙')")
+  await login(a)
+  const data=structuredClone(sample)
+  data.notes[0].pinned=true
+  data.papers[0].finishedAt=start
+  data.studyGoals[0].completedAt=start
+  data.growthActions[0].habitId=data.habits[0].id
+  rpc.mockResolvedValueOnce({data:true})
+  await new SupabaseRepository().importAll(data)
+  const [name,{snapshot}]=rpc.mock.calls.at(-1)!
+  expect(name).toBe('wb_restore_snapshot')
+  const restore=(body:unknown)=>value('public.wb_restore_snapshot($1::jsonb)',[JSON.stringify(body)])
+  const allow=()=>admin("update wb_batch.access set writing=false,restore_until=clock_timestamp()+interval '5 minutes'")
+  await rejected(()=>restore(snapshot),/insufficient_privilege/)
+  await allow()
+  await login(b)
+  await rejected(()=>restore(snapshot),/insufficient_privilege/)
+  await login(a)
+  expect(await restore(snapshot)).toBe(true)
+  await rejected(()=>restore(snapshot),/insufficient_privilege/)
+  const inspect=async()=>Promise.all(Object.keys(snapshot).map(table=>value('jsonb_agg(to_jsonb(t)) from public.'+table+' t')))
+  const before=await inspect()
+  expect(before).toHaveLength(13)
+  for(const table of before) expect(table).toHaveLength(1)
+  expect(await value('pinned from public.wb_notes')).toBe(true)
+  expect(await value('finished_at is not null from public.wb_papers')).toBe(true)
+  expect(await value('completed_at is not null from public.wb_study_goals')).toBe(true)
+  await allow()
+  for(const patch of [
+    {wb_tasks:[{...snapshot.wb_tasks[0],user_id:b}]},
+    {wb_tasks:null},{wb_tasks:[] ,wb_growth_actions:[...snapshot.wb_growth_actions,...snapshot.wb_growth_actions]},
+    {wb_folders:[{...snapshot.wb_folders[0],parent_id:'d1'}]},
+    {wb_reviews:[{...snapshot.wb_reviews[0],score:99}]},
+    {wb_notes:Array(10001).fill({id:'n1'})},
+  ]){
+    await rejected(()=>restore({...snapshot,...patch}),/restore rejected/)
+    expect(await inspect()).toEqual(before)
+  }
+  expect(await lookup(key)).toEqual(original)
+  await login(b)
+  expect(await value('title from public.wb_tasks')).toBe('乙')
+},30000)
+
+it('未决批次与恢复互斥，匿名和未授权账号不可执行恢复',async()=>{
+  const key=await issue()
+  await admin("update wb_batch.access set writing=false,restore_until=clock_timestamp()+interval '1 minute'")
+  await rejected(()=>value("public.wb_restore_snapshot('{}')"),/restore rejected/)
+  expect(await lookup(key)).toEqual({status:'pending'})
+  await db.exec('reset role; set local role anon')
+  await rejected(()=>value("public.wb_restore_snapshot('{}')"),/permission denied/)
+})
+it('跨账号依赖禁止级联删除，失败不暴露内容',async()=>{
+  await db.exec("insert into public.wb_habits(id,name) values('ha','甲')")
+  await login(b)
+  await db.exec("insert into public.wb_habit_logs(id,habit_id,log_date) values('lb','ha','2026-12-18')")
+  await login(a)
+  await admin("update wb_batch.access set writing=false,restore_until=clock_timestamp()+interval '1 minute'")
+  rpc.mockResolvedValueOnce({data:true})
+  await new SupabaseRepository().importAll(sample)
+  const {snapshot}=rpc.mock.calls.at(-1)![1]
+  await rejected(()=>value('public.wb_restore_snapshot($1::jsonb)',[JSON.stringify(snapshot)]),/restore rejected/)
+  expect(await value('name from public.wb_habits')).toBe('甲')
+  await login(b)
+  expect(await value('id from public.wb_habit_logs')).toBe('lb')
 })

@@ -10,7 +10,7 @@ const {analyze}=vi.hoisted(()=>({analyze:vi.fn()}))
 vi.mock('../src/modules/overview/task-analysis',async importOriginal=>({
   ...await importOriginal<typeof import('../src/modules/overview/task-analysis')>(),analyze
 }))
-afterEach(()=>{sessionStorage.clear();vi.restoreAllMocks();analyze.mockReset()})
+afterEach(()=>{sessionStorage.clear();localStorage.clear();vi.restoreAllMocks();analyze.mockReset()})
 
 it('回执缺失和乱序不可当作创建成功',()=>{
   expect(receiptIds('key',null)).toBeNull()
@@ -37,7 +37,7 @@ it('断线后重新挂载只查回执，不重复写入或分析',async()=>{
   const finish=vi.fn()
   render(<QueryClientProvider client={qc}><PendingReceipt scope={scope} batchKey={key} finish={finish}/></QueryClientProvider>)
   await screen.findByText(/暂未查到回执/)
-  lookup.mockResolvedValueOnce([key+'-0'])
+  lookup.mockResolvedValueOnce({status:'created',ids:[key+'-0']})
   fireEvent.click(screen.getByText('核对保存结果'))
   await screen.findByText(/上次已创建 1 项/)
   fireEvent.click(screen.getByText('知道了'))
@@ -87,19 +87,22 @@ it('模糊日期必须由本人处理，清除日期同步清除时间',async()=
   expect(write.mock.calls[0][0].inputs[0]).toMatchObject({dueDate:null,dueTime:null})
 })
 
-it('断线后查不到回执，第二次提交严格复用冻结批次',async()=>{
+it('断线后确认待提交才可主动重试，同键同内容',async()=>{
   const write=vi.spyOn(repository,'createTaskBatch').mockRejectedValue(new Error('lost'))
-  const lookup=vi.spyOn(repository,'taskBatchReceipt').mockResolvedValue(null)
+  const lookup=vi.spyOn(repository,'taskBatchReceipt').mockResolvedValue({status:'pending'})
   const create=await reviewOne()
   fireEvent.click(create)
-  const retry=await screen.findByText('核对并重试原批次')
+  const retry=await screen.findByText('核对保存结果')
   expect(screen.getByLabelText('候选任务')).toBeDisabled()
   fireEvent.click(retry)
-  fireEvent.click(retry)
+  const resend=await screen.findByText('重试原批次')
+  expect(write).toHaveBeenCalledOnce()
+  fireEvent.click(resend)
+  fireEvent.click(resend)
   await waitFor(()=>expect(write).toHaveBeenCalledTimes(2))
   expect(write.mock.calls[1][0]).toBe(write.mock.calls[0][0])
   expect(analyze).toHaveBeenCalledTimes(1)
-  expect(lookup).toHaveBeenCalledTimes(1)
+  expect(lookup).toHaveBeenCalledTimes(2)
 })
 
 it.each([
@@ -161,6 +164,7 @@ it('取消时中止请求，迟到的结果不进入确认页',async()=>{
 it('浏览器不能记住批次号时停在确认页，不能冒险提交',async()=>{
   const create=await reviewOne()
   const write=vi.spyOn(repository,'createTaskBatch')
+  vi.spyOn(repository,'issueTaskBatch').mockResolvedValue(crypto.randomUUID())
   const set=vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{
     throw new DOMException('unavailable','QuotaExceededError')
   })
@@ -178,7 +182,7 @@ it('保存响应丢失且查回执断网时不提交，恢复后只读核对',as
   const create=await reviewOne()
   fireEvent.click(create)
   fireEvent.click(create)
-  const retry=await screen.findByText('核对并重试原批次')
+  const retry=await screen.findByText('核对保存结果')
   const key=write.mock.calls[0][0].key
   expect(sessionStorage.getItem('wb:pending:test:A')).toBe(key)
   fireEvent.click(retry)
@@ -186,10 +190,9 @@ it('保存响应丢失且查回执断网时不提交，恢复后只读核对',as
   await waitFor(()=>expect(retry).toBeEnabled())
   expect(write).toHaveBeenCalledOnce()
   expect(screen.getByLabelText('候选任务')).toBeDisabled()
-  lookup.mockResolvedValueOnce([key+'-0'])
+  lookup.mockResolvedValueOnce({status:'created',ids:[key+'-0']})
   fireEvent.click(retry)
-  await waitFor(()=>expect(lookup).toHaveBeenCalledTimes(2))
-  await waitFor(()=>expect(retry).toBeEnabled())
+  await screen.findByText('已创建 1 项任务')
   expect(write).toHaveBeenCalledOnce()
   expect(analyze).toHaveBeenCalledOnce()
   expect(lookup.mock.calls).toEqual([[key],[key]])
@@ -197,7 +200,7 @@ it('保存响应丢失且查回执断网时不提交，恢复后只读核对',as
 
 it('跨账号重新挂载后，旧账号迟到的核对结果不能显示给新账号',async()=>{
   const qc=new QueryClient()
-  let release!:(ids:string[])=>void
+  let release!:(ids:{status:'created';ids:string[]})=>void
   const lookup=vi.spyOn(repository,'taskBatchReceipt').mockImplementationOnce(()=>new Promise(r=>{release=r})).mockResolvedValueOnce(null)
   const write=vi.spyOn(repository,'createTaskBatch')
   const view=(role:string)=><QueryClientProvider client={qc}>
@@ -207,10 +210,68 @@ it('跨账号重新挂载后，旧账号迟到的核对结果不能显示给新�
   await waitFor(()=>expect(lookup).toHaveBeenCalledOnce())
   page.rerender(view('B'))
   await screen.findByText(/暂未查到回执/)
-  release(['batch-A-0'])
+  release({status:'created',ids:['batch-A-0']})
   await waitFor(()=>expect(qc.isFetching()).toBe(0))
   expect(screen.queryByText(/上次已创建/)).toBeNull()
   expect(screen.getByText(/暂未查到回执/)).toBeVisible()
   expect(write).not.toHaveBeenCalled()
   expect(analyze).not.toHaveBeenCalled()
+})
+
+it.each([null,{status:'expired'} as const])('未知或过期不能重发 %#',async result=>{
+  const write=vi.spyOn(repository,'createTaskBatch').mockRejectedValue(Error('lost'))
+  vi.spyOn(repository,'taskBatchReceipt').mockResolvedValue(result)
+  fireEvent.click(await reviewOne())
+  fireEvent.click(await screen.findByText('核对保存结果'))
+  await screen.findByText(result?/批次已过期/:/暂未查到回执/)
+  expect(screen.queryByText('重试原批次')).toBeNull()
+  expect(write).toHaveBeenCalledOnce()
+  expect(analyze).toHaveBeenCalledOnce()
+})
+it('签发期间出现其他批次时保留新键，不发送旧草稿',async()=>{
+  const write=vi.spyOn(repository,'createTaskBatch')
+  vi.spyOn(repository,'issueTaskBatch').mockImplementation(async()=>{
+    sessionStorage.setItem('wb:pending:test:A','new')
+    return crypto.randomUUID()
+  })
+  fireEvent.click(await reviewOne())
+  await waitFor(()=>expect(sessionStorage.getItem('wb:pending:test:A')).toBe('new'))
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('冲突时不把另一份同长度草稿当作本次保存成功',async()=>{
+  const write=vi.spyOn(repository,'createTaskBatch').mockRejectedValue({code:'P0001',message:'conflict'})
+  fireEvent.click(await reviewOne())
+  await screen.findByText(/批次内容冲突/)
+  expect(screen.getByText('返回后核对任务列表')).toBeDisabled()
+  expect(write).toHaveBeenCalledOnce()
+  expect(sessionStorage.length).toBe(1)
+})
+it('签发之后失去网络时不提交，恢复连接也不自动重发',async()=>{
+  const online=vi.spyOn(navigator,'onLine','get').mockReturnValue(true)
+  const write=vi.spyOn(repository,'createTaskBatch')
+  vi.spyOn(repository,'issueTaskBatch').mockImplementation(async()=>{
+    online.mockReturnValue(false)
+    return crypto.randomUUID()
+  })
+  fireEvent.click(await reviewOne())
+  await screen.findByText(/当前离线，尚未提交/)
+  online.mockReturnValue(true)
+  window.dispatchEvent(new Event('online'))
+  fireEvent.click(screen.getByText('核对保存结果'))
+  await screen.findByText(/暂未查到回执/)
+  expect(write).not.toHaveBeenCalled()
+  expect(analyze).toHaveBeenCalledOnce()
+})
+it('本地实际签发后完成创建，双击仍只创建一项并释放会话键',async()=>{
+  const issue=vi.spyOn(repository,'issueTaskBatch')
+  const write=vi.spyOn(repository,'createTaskBatch')
+  const button=await reviewOne()
+  fireEvent.click(button)
+  fireEvent.click(button)
+  await screen.findByText('已创建 1 项任务')
+  expect(issue).toHaveBeenCalledOnce()
+  expect(write).toHaveBeenCalledOnce()
+  expect(sessionStorage.length).toBe(0)
+  expect(await repository.listTasks()).toHaveLength(1)
 })

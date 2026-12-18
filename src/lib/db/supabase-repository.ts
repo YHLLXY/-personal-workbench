@@ -1,4 +1,4 @@
-import { batchRows, receiptIds, type TaskBatch } from './task-batch'
+import { batchRows, batchKey, parseReceipt, receiptIds, type TaskBatch } from './task-batch'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getSupabaseClient } from './supabase-client'
 import { taskCompletionTime, bakeTaskSort, genId, type PlanItem, type PlanItemInput, type WorkbenchRepository, type Task, type TaskInput, type TaskRepeat, type ChecklistItem, type Habit, type HabitLog, type FocusSession, type Exam, type ExamInput, type Note, type Paper, type HealthLog, type HealthLogInput, type Review, type StudyGoal, type StudyGoalInput, type Folder, type FolderInput, type BackupTables, type Subscriptions, type Reminder, type PushSubscriptionRow, type ChannelConfigs, type ReminderKind, type GrowthAction, type GrowthActionInput, type DailyReport, type DailyReportSection } from './types'
@@ -106,9 +106,9 @@ function habitToRow(h: Habit) { return { id: h.id, name: h.name, icon: h.icon, c
 function logToRow(l: HabitLog) { return { id: l.id, habit_id: l.habitId, log_date: l.logDate, count: l.count } }
 function focusToRow(s: FocusSession) { return { id: s.id, start_at: s.startAt, minutes: s.minutes, note: s.note, task_id: s.taskId ?? null } }
 function examToRow(e: Exam) { return { id: e.id, title: e.title, exam_date: e.examDate, exam_time: e.examTime, subject: e.subject, note: e.note, created_at: e.createdAt } }
-function noteToRow(n: Note) { return { id: n.id, content: n.content, tags: n.tags, archived: n.archived, created_at: n.createdAt, updated_at: n.updatedAt } }
-function paperToRow(p: Paper) { return { id: p.id, title: p.title, authors: p.authors, arxiv_id: p.arxivId, url: p.url, status: p.status, rating: p.rating, note: p.note, created_at: p.createdAt, type: p.type ?? 'paper', folder_id: p.folderId ?? null, tags: p.tags ?? [], content: p.content ?? null, summary: p.summary ?? null, keywords: p.keywords ?? [], source: p.source ?? null } }
-function goalToRow(g: StudyGoal) { return { id: g.id, title: g.title, target: g.target, progress: g.progress, deadline: g.deadline, status: g.status, note: g.note, exam_id: g.examId ?? null } }
+function noteToRow(n: Note) { return { id: n.id, content: n.content, tags: n.tags, archived: n.archived, pinned:n.pinned, created_at: n.createdAt, updated_at: n.updatedAt } }
+function paperToRow(p: Paper) { return { id: p.id, title: p.title, authors: p.authors, arxiv_id: p.arxivId, url: p.url, status: p.status, rating: p.rating, note: p.note, created_at: p.createdAt, type: p.type ?? 'paper', folder_id: p.folderId ?? null, tags: p.tags ?? [], content: p.content ?? null, summary: p.summary ?? null, keywords: p.keywords ?? [], source: p.source ?? null, finished_at:p.finishedAt ?? null } }
+function goalToRow(g: StudyGoal) { return { id: g.id, title: g.title, target: g.target, progress: g.progress, deadline: g.deadline, status: g.status, note: g.note, exam_id: g.examId ?? null, completed_at:g.completedAt } }
 function folderToRow(f: Folder) { return { id: f.id, name: f.name, parent_id: f.parentId, sort: f.sort } }
 function healthToRow(l: HealthLog) { return { id: l.id, log_date: l.logDate, type: l.type, value: l.value } }
 function reviewToRow(r: Review) { return { id: r.id, review_date: r.reviewDate, mood: r.mood, achievements: r.achievements, reflection: r.reflection, gratitude: r.gratitude, learnings: r.learnings, summary: r.summary, plan_tomorrow: r.planTomorrow, score: r.score, updated_at: r.updatedAt } }
@@ -141,19 +141,25 @@ export class SupabaseRepository implements WorkbenchRepository {
   get client() { return this.sb }
 
   async listTasks() { const { data, error } = await this.sb.from('wb_tasks').select('*').order('sort', { ascending: false }); if (error) throw error; return (data ?? []).map(taskFromRow) }
-  async taskBatchReceipt(key:string) {
-    const {data,error} = await this.sb.rpc('wb_task_batch_receipt',{p_request:key})
+  async issueTaskBatch() {
+    const {data,error}=await this.sb.rpc('wb_issue_batch_v2')
     if (error) throw error
-    return receiptIds(key,data)
+    return batchKey(data)
+  }
+  async taskBatchReceipt(key:string) {
+    const {data,error}=await this.sb.rpc('wb_lookup_batch_v2',{k:batchKey(key)})
+    if (error) throw error
+    return parseReceipt(key,data)
   }
   async createTaskBatch(batch: TaskBatch) {
     const rows = batchRows(batch)
-    const {data,error} = await this.sb.rpc('wb_create_task_batch', {
-      p_request: batch.key, p_rows: rows.map(taskToRow),
+    const {data,error} = await this.sb.rpc('wb_submit_batch_v2', {
+      k:batch.key, payload:rows.map(taskToRow),
     })
     if (error) throw error
-    if (!Array.isArray(data) || data.length !== rows.length || data.some((r,i) => r.id !== rows[i].id)) throw new Error('等待核对批次回执')
-    return data.map(taskFromRow)
+    const ids=receiptIds(batch.key,data)
+    if (!ids || ids.length!==rows.length) throw new Error('等待核对批次回执')
+    return ids
   }
   async createTask(input: TaskInput) {
     // sort 烘焙公式见 types.bakeTaskSort（迁移 011 / local 惰性归一化同款）
@@ -380,30 +386,15 @@ export class SupabaseRepository implements WorkbenchRepository {
   }
 
   async importAll(tables: BackupTables) {
-    // 逐表独立 try：失败表报错，其余表保持已写入（幂等可重入）
-    const errors: string[] = []
-    await Promise.all((Object.keys(TABLES) as (keyof BackupTables)[]).map(async key => {
-      // ?? [] 守卫：旧备份文件没有 studyGoals 等新 key 时按空表处理，不抛错
-      const rows = toSnake(key, tables[key] ?? [])
-      try {
-        // RLS 已限定 user_id = auth.uid()，delete().neq(清空列,'') 安全清空本用户全部行。
-        // wb_plan_items 没有 id 列（主键是 user_id+plan_date+task_id），清空列要用 plan_date
-        const clearColumn = key === 'planItems' ? 'plan_date' : 'id'
-        const { error: delErr } = await this.sb.from(TABLES[key]).delete().neq(clearColumn, '')
-        if (delErr) throw new Error(`清空失败: ${delErr.message}`)
-      } catch (err) {
-        errors.push(`${key}（清空）: ${err instanceof Error ? err.message : String(err)}`)
-        return
-      }
-      if (rows.length === 0) return
-      try {
-        const { error: upErr } = await this.sb.from(TABLES[key]).upsert(rows)
-        if (upErr) throw new Error(`写入失败: ${upErr.message}`)
-      } catch (err) {
-        errors.push(`${key}（写入）: ${err instanceof Error ? err.message : String(err)}`)
-      }
-    }))
-    if (errors.length > 0) throw new Error(`部分表导入失败：${errors.join('；')}`)
+    const snapshot:Record<string,unknown[]>={}
+    for (const key of Object.keys(TABLES) as (keyof BackupTables)[]) {
+      if (!Array.isArray(tables[key])) throw Error('备份缺少业务表，未提交恢复。')
+      snapshot[TABLES[key]]=toSnake(key,tables[key])
+    }
+    const {data,error}=await this.sb.rpc('wb_restore_snapshot',{snapshot})
+    if (error?.code==='42501') throw Error('未在授权恢复窗口内，或当前账号无权限。')
+    if (error?.code==='P0001') throw Error('数据库已拒绝恢复，原数据保持不变。请核对备份与待处理批次。')
+    if (error || data!==true) throw Error('无法确认恢复结果。请先刷新核对数据，不要重复导入。')
   }
 
   async getSubscriptions(): Promise<Subscriptions> {

@@ -142,13 +142,20 @@ function fakeSupabase(): SupabaseClient {
     return b
   }
   const receipts = new Map<string,Row[]>()
-  async function rpc(name:string,{p_request,p_rows}:{p_request:string;p_rows:Row[]}) {
-    if (name === 'wb_task_batch_receipt') return {data:receipts.has(p_request)?{status:'created',ids:receipts.get(p_request)!.map(r=>r.id)}:null,error:null}
-    if (name !== 'wb_create_task_batch') throw new Error('unexpected rpc')
-    const original = receipts.get(p_request)
-    if (original && JSON.stringify(p_rows)!==JSON.stringify(original)) return {error:new Error('conflict')}
-    if (!original) { rowsOf('wb_tasks').push(...p_rows); receipts.set(p_request,structuredClone(p_rows)) }
-    return {data:p_rows,error:null}
+  const issued=new Set<string>()
+  async function rpc(name:string,{k,payload}:{k?:string;payload?:Row[]}={}) {
+    if (name==='wb_issue_batch_v2') {
+      const data=crypto.randomUUID()
+      issued.add(data)
+      return {data,error:null}
+    }
+    if (!k) throw Error('missing key')
+    const original=receipts.get(k)
+    if (name==='wb_lookup_batch_v2') return {data:original?{status:'created',ids:original.map(r=>r.id)}:issued.has(k)?{status:'pending'}:null,error:null}
+    if (name!=='wb_submit_batch_v2' || !issued.has(k) || !payload) throw Error('unknown')
+    if (original && JSON.stringify(payload)!==JSON.stringify(original)) return {error:new Error('conflict')}
+    if (!original) { rowsOf('wb_tasks').push(...payload); receipts.set(k,structuredClone(payload)) }
+    return {data:{status:'created',ids:payload.map(r=>r.id)},error:null}
   }
   const client = { rpc, from: (name: string) => from(name), auth: { getUser: async () => ({ data: { user: { id: 'u1' } }, error: null }) } }
   // 测试专用后门：直接铺行，用来构造「库里已存在历史重复行」这种经公开接口造不出来的场景（v1.26）
@@ -381,26 +388,28 @@ async function runScript(repo: WorkbenchRepository) {
   expect(finished.completedAt).toBeTruthy()
   const rolled = await repo.updateTask(finished.id,{status:'todo',completedAt:'2026-12-13T07:30:00.000Z'})
   expect(rolled.completedAt).toBe('2026-12-13T07:30:00.000Z')
-  const batch = {key:'test-batch',createdAt:'2026-12-13T02:00:00Z',inputs:[{title:'整理',checklist:[{id:'a',text:'打印',done:false}]},{title:'提交'}]}
+  const batch = {key:await repo.issueTaskBatch(),createdAt:'2026-12-13T02:00:00.000Z',inputs:[{title:'整理',checklist:[{id:'a',text:'打印',done:false}]},{title:'提交'}]}
+  expect(await repo.taskBatchReceipt(batch.key)).toEqual({status:'pending'})
   const added = await repo.createTaskBatch(batch)
   expect(await repo.createTaskBatch(batch)).toEqual(added)
   await expect(repo.createTaskBatch({...batch,inputs:[{title:'另一件事'}]})).rejects.toThrow()
-  await expect(repo.createTaskBatch({...batch,key:'test-invalid',inputs:[{title:'成功项'},{title:' '}]})).rejects.toThrow()
-  const batchSnap = (await repo.listTasks()).filter(t=>t.id.startsWith('test-'))
+  await expect(repo.createTaskBatch({...batch,key:await repo.issueTaskBatch(),inputs:[{title:'成功项'},{title:' '}]})).rejects.toThrow()
+  const batchSnap = (await repo.listTasks()).filter(t=>added.includes(t.id)).map(t=>JSON.parse(JSON.stringify(t).replaceAll(batch.key,'batch')))
   expect(batchSnap).toHaveLength(2)
-  expect(await repo.taskBatchReceipt('test-absent')).toBeNull()
-  const originalIds=added.map(t=>t.id)
-  await repo.updateTask(added[0].id,{title:'修改后的标题'})
+  expect(await repo.taskBatchReceipt(crypto.randomUUID())).toBeNull()
+  const originalIds=added
+  await repo.updateTask(added[0],{title:'修改后的标题'})
   await repo.createTaskBatch(batch)
-  expect((await repo.listTasks()).find(t=>t.id===added[0].id)?.title).toBe('修改后的标题')
+  expect((await repo.listTasks()).find(t=>t.id===added[0])?.title).toBe('修改后的标题')
   for (const row of added) {
-    await repo.deleteTask(row.id)
+    await repo.deleteTask(row)
     await repo.createTaskBatch(batch)
-    expect(await repo.taskBatchReceipt(batch.key)).toEqual(originalIds)
-    expect((await repo.listTasks()).some(t=>t.id===row.id)).toBe(false)
+    expect(await repo.taskBatchReceipt(batch.key)).toEqual({status:"created",ids:originalIds})
+    expect((await repo.listTasks()).some(t=>t.id===row)).toBe(false)
   }
-  for(const key of ['prefix-long','prefix']) await repo.createTaskBatch({...batch,key})
-  expect(await repo.taskBatchReceipt('prefix')).toEqual(['prefix-0','prefix-1'])
+  await expect(repo.createTaskBatch({...batch,key:crypto.randomUUID()})).rejects.toThrow('unknown')
+  const second=await repo.issueTaskBatch()
+  expect(await repo.createTaskBatch({...batch,key:second})).toEqual([second+'-0',second+'-1'])
   return { batchSnap, habitSnap, habitCascade, taskSnap, repeatSnap, taskNoteSnap, orderSnap, halfSnap, restoreSnap, planSnap, healthSnap, goalSnap, paperSnap, pinnedFirst, noteSnap, reviewSnap, examSnap, growthSnap, focusSnap, folderSnap, pushSnap, channelSnap, digestSnap }
 }
 
