@@ -4,7 +4,16 @@ import { assertNoCycle } from './folder-tree'
 import { trimPlanItems } from '../day-plan'
 
 const PREFIX = 'wb:'
+
+// 整表读改写必须在同一把同源锁内完成，摘要运算留在锁外。
+function taskAccess<T>(operation: () => T): Promise<T> {
+  if (navigator.locks) return navigator.locks.request('wb:tasks', operation)
+  // 非安全上下文没有 Web Locks，只能保证本页同步操作。
+  return Promise.resolve(operation())
+}
 function read<T>(key: string): T[] {
+  // 任务解析失败时拒绝覆盖，不能把损坏的快照当作空表。
+  if (key === 'tasks') return JSON.parse(localStorage.getItem(PREFIX + key) ?? '[]') as T[]
   try { return JSON.parse(localStorage.getItem(PREFIX + key) ?? '[]') as T[] } catch { return [] }
 }
 function write<T>(key: string, rows: T[]) {
@@ -28,64 +37,80 @@ function defined<T extends object>(obj: T): Partial<T> {
 
 export class LocalRepository implements WorkbenchRepository {
   async listTasks() {
-    const rows = read<Task>('tasks')
-    // 惰性归一化（迁移 011 同款公式，types.bakeTaskSort）：老数据 sort 为毫秒时间戳（<1e13）→ 烘焙优先级后落库，
-    // 与云端 011 回填等价；004「读路径惰性迁移」先例
-    const bake = rows.some(t => t.sort < 1e13)
-    const tasks = rows.map(t => bake && t.sort < 1e13 ? { ...t, sort: bakeTaskSort(t.priority, t.sort) } : t)
-    if (bake) write('tasks', tasks)
-    return tasks.sort((a, b) => b.sort - a.sort) // 与云端 listTasks .order('sort', {ascending:false}) 对齐
+    return taskAccess(() => {
+      const rows = read<Task>('tasks')
+      // 惰性归一化（迁移 011 同款公式，types.bakeTaskSort）：老数据 sort 为毫秒时间戳（<1e13）→ 烘焙优先级后落库，
+      // 与云端 011 回填等价；004「读路径惰性迁移」先例
+      const bake = rows.some(t => t.sort < 1e13)
+      const tasks = rows.map(t => bake && t.sort < 1e13 ? { ...t, sort: bakeTaskSort(t.priority, t.sort) } : t)
+      if (bake) write('tasks', tasks)
+      return tasks.sort((a, b) => b.sort - a.sort) // 与云端 listTasks .order('sort', {ascending:false}) 对齐
+    })
   }
   async taskBatchReceipt(key:string) {
-    return receiptIds(key,JSON.parse(localStorage.getItem(PREFIX+'receipt:'+key) ?? 'null'))
+    return taskAccess(() => {
+      return receiptIds(key,JSON.parse(localStorage.getItem(PREFIX+'receipt:'+key) ?? 'null'))
+    })
   }
   async createTaskBatch(batch: TaskBatch) {
     const rows = batchRows(batch)
     const bytes = new TextEncoder().encode(JSON.stringify(rows))
     const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).join('.')
-    const key = PREFIX+'receipt:'+batch.key
-    const prior = JSON.parse(localStorage.getItem(key) ?? 'null')
-    if (receiptIds(batch.key,prior)) {
-      if (prior.digest !== digest) throw new Error('批次已变化')
-      return rows
-    }
-    // 备份只含任务。仅精确匹配相同批次行，禁止前缀碰撞。
-    const raw = localStorage.getItem(PREFIX+'tasks')
-    const existing:Task[] = JSON.parse(raw ?? '[]')
-    const previous = existing.filter(t=>t.id.startsWith(batch.key+'-') && /^\d+$/.test(t.id.slice(batch.key.length+1)))
-    if (previous.length && JSON.stringify(previous)!==JSON.stringify(rows)) throw new Error('批次已变化')
-    if (!previous.length) write('tasks',[...rows,...existing])
-    try {
-      localStorage.setItem(key,JSON.stringify({status:'created',ids:rows.map(r=>r.id),digest}))
-    } catch (err) {
-      if (!previous.length) {
-        if (raw===null) localStorage.removeItem(PREFIX+'tasks')
-        else localStorage.setItem(PREFIX+'tasks',raw)
+    return taskAccess(() => {
+      const key = PREFIX+'receipt:'+batch.key
+      const prior = JSON.parse(localStorage.getItem(key) ?? 'null')
+      if (receiptIds(batch.key,prior)) {
+        if (prior.digest !== digest) throw new Error('批次已变化')
+        return rows
       }
-      throw err
-    }
-    return rows
+      // 备份只含任务。仅精确匹配相同批次行，禁止前缀碰撞。
+      const raw = localStorage.getItem(PREFIX+'tasks')
+      const existing:Task[] = JSON.parse(raw ?? '[]')
+      const previous = existing.filter(t=>t.id.startsWith(batch.key+'-') && /^\d+$/.test(t.id.slice(batch.key.length+1)))
+      // 导出会按优先级重排，恢复后用 ID 对齐，仍逐字段核验。
+      if (previous.length && (previous.length !== rows.length ||
+        rows.some(row => JSON.stringify(previous.find(t => t.id === row.id)) !== JSON.stringify(row)))) {
+        throw new Error('批次已变化')
+      }
+      if (!previous.length) write('tasks',[...rows,...existing])
+      try {
+        localStorage.setItem(key,JSON.stringify({status:'created',ids:rows.map(r=>r.id),digest}))
+      } catch (err) {
+        if (!previous.length) {
+          if (raw===null) localStorage.removeItem(PREFIX+'tasks')
+          else localStorage.setItem(PREFIX+'tasks',raw)
+        }
+        throw err
+      }
+      return rows
+    })
   }
   async createTask(input: TaskInput) {
-    // sort 烘焙公式见 types.bakeTaskSort（迁移 011 / 云端 createTask 同款）
-    return insert<Task>('tasks', { id: genId(), title: input.title, focus: input.focus ?? false, priority: input.priority ?? 'medium', status: input.status ?? 'todo', dueDate: input.dueDate ?? null, dueTime: input.dueTime ?? null, tags: input.tags ?? [], sort: bakeTaskSort(input.priority ?? 'medium'), repeat: input.repeat ?? null, checklist: input.checklist, note: input.note ?? null, goalId: input.goalId ?? null, progressAmount: input.progressAmount ?? null, completedAt: taskCompletionTime(input) ?? null, createdAt: new Date().toISOString() })
+    return taskAccess(() => {
+      // sort 烘焙公式见 types.bakeTaskSort（迁移 011 / 云端 createTask 同款）
+      return insert<Task>('tasks', { id: genId(), title: input.title, focus: input.focus ?? false, priority: input.priority ?? 'medium', status: input.status ?? 'todo', dueDate: input.dueDate ?? null, dueTime: input.dueTime ?? null, tags: input.tags ?? [], sort: bakeTaskSort(input.priority ?? 'medium'), repeat: input.repeat ?? null, checklist: input.checklist, note: input.note ?? null, goalId: input.goalId ?? null, progressAmount: input.progressAmount ?? null, completedAt: taskCompletionTime(input) ?? null, createdAt: new Date().toISOString() })
+    })
   }
   async updateTask(id: string, p: Partial<Task>) {
-    const rows = read<Task>('tasks')
-    const i = rows.findIndex(r => r.id === id)
-    if (i < 0) throw new Error(`not found: ${id}`)
-    rows[i] = applyTaskPatch(rows[i], p) // completedAt 派生规则与乐观更新共用（types.applyTaskPatch）
-    write('tasks', rows)
-    return rows[i]
+    return taskAccess(() => {
+      const rows = read<Task>('tasks')
+      const i = rows.findIndex(r => r.id === id)
+      if (i < 0) throw new Error(`not found: ${id}`)
+      rows[i] = applyTaskPatch(rows[i], p) // completedAt 派生规则与乐观更新共用（types.applyTaskPatch）
+      write('tasks', rows)
+      return rows[i]
+    })
   }
-  async deleteTask(id: string) { remove('tasks', id) }
+  async deleteTask(id: string) { return taskAccess(() => remove('tasks', id)) }
   async restoreTask(task: Task) {
-    const rows = read<Task>('tasks')
-    const i = rows.findIndex(r => r.id === task.id)
-    if (i >= 0) rows[i] = task
-    else rows.unshift(task)
-    write('tasks', rows)
-    return task
+    return taskAccess(() => {
+      const rows = read<Task>('tasks')
+      const i = rows.findIndex(r => r.id === task.id)
+      if (i >= 0) rows[i] = task
+      else rows.unshift(task)
+      write('tasks', rows)
+      return task
+    })
   }
 
   // —— 每日计划项（v1.35）：key `wb:planItems`，主键在本地是 (planDate, taskId) 的字符串比较 ——
@@ -281,37 +306,39 @@ export class LocalRepository implements WorkbenchRepository {
   }
 
   async importAll(tables: BackupTables) {
-    // 快照旧数据（仅 wb: 前缀，不动其他应用 key）
-    const snapshot = new Map<string, string>()
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i)
-      if (k && k.startsWith(PREFIX)) snapshot.set(k, localStorage.getItem(k) ?? '')
-    }
-    try {
-      const entries: Array<[string, unknown[]]> = [
-        ['tasks', tables.tasks], ['planItems', tables.planItems ?? []], ['habits', tables.habits], ['habitLogs', tables.habitLogs],
-        ['focusSessions', tables.focusSessions], ['exams', tables.exams],
-        // ?? [] 守卫：旧备份文件没有 studyGoals 等新 key 时按空表处理，不抛错
-        ['studyGoals', tables.studyGoals ?? []], ['notes', tables.notes],
-        ['papers', tables.papers], ['folders', tables.folders], ['healthLogs', tables.healthLogs],
-        ['reviews', tables.reviews], ['growthActions', tables.growthActions ?? []],
-      ]
-      for (const [key, rows] of entries) localStorage.setItem(PREFIX + key, JSON.stringify(rows))
-    } catch (err) {
-      // 回滚：清除全部 wb: 前缀 key，恢复快照（恢复失败仅记录，不掩盖原始错误）
-      try {
-        const toRemove: string[] = []
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i)
-          if (k && k.startsWith(PREFIX)) toRemove.push(k)
-        }
-        for (const k of toRemove) localStorage.removeItem(k)
-        for (const [k, v] of snapshot) localStorage.setItem(k, v)
-      } catch (restoreErr) {
-        console.error('导入失败后快照恢复失败', restoreErr)
+    return taskAccess(() => {
+      // 快照旧数据（仅 wb: 前缀，不动其他应用 key）
+      const snapshot = new Map<string, string>()
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i)
+        if (k && k.startsWith(PREFIX)) snapshot.set(k, localStorage.getItem(k) ?? '')
       }
-      throw err
-    }
+      try {
+        const entries: Array<[string, unknown[]]> = [
+          ['tasks', tables.tasks], ['planItems', tables.planItems ?? []], ['habits', tables.habits], ['habitLogs', tables.habitLogs],
+          ['focusSessions', tables.focusSessions], ['exams', tables.exams],
+          // ?? [] 守卫：旧备份文件没有 studyGoals 等新 key 时按空表处理，不抛错
+          ['studyGoals', tables.studyGoals ?? []], ['notes', tables.notes],
+          ['papers', tables.papers], ['folders', tables.folders], ['healthLogs', tables.healthLogs],
+          ['reviews', tables.reviews], ['growthActions', tables.growthActions ?? []],
+        ]
+        for (const [key, rows] of entries) localStorage.setItem(PREFIX + key, JSON.stringify(rows))
+      } catch (err) {
+        // 回滚：清除全部 wb: 前缀 key，恢复快照（恢复失败仅记录，不掩盖原始错误）
+        try {
+          const toRemove: string[] = []
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i)
+            if (k && k.startsWith(PREFIX)) toRemove.push(k)
+          }
+          for (const k of toRemove) localStorage.removeItem(k)
+          for (const [k, v] of snapshot) localStorage.setItem(k, v)
+        } catch (restoreErr) {
+          console.error('导入失败后快照恢复失败', restoreErr)
+        }
+        throw err
+      }
+    })
   }
 
   async getSubscriptions(): Promise<Subscriptions> {

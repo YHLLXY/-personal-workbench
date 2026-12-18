@@ -65,3 +65,21 @@ describe('backup', () => {
     expect(backupFileName(new Date(2026, 0, 1))).toBe('workbench-backup-20260101.json')
   })
 })
+
+it.each([
+  [null],[sample.tasks[0],sample.tasks[0]], [{...sample.tasks[0],dueDate:'2026-02-30'}],
+  [{...sample.tasks[0],dueTime:'25:20'}],[{...sample.tasks[0],tags:[null]}],
+  [{...sample.tasks[0],checklist:[{id:'bad',text:'内容',done:'false'}]}],
+  [{...sample.tasks[0],repeat:{freq:'weekly',interval:0,anchor:'due'}}],
+].map(tasks=>({tasks})))('导入覆盖前拒绝损坏的待办 %#',({tasks})=>{
+  expect(validateBackup({...buildBackup(sample,'local'),tables:{...sample,tasks}}).ok).toBe(false)
+})
+it('计划表若存在但损坏禁止当作空表导入',()=>{
+  expect(validateBackup({...buildBackup(sample,'local'),tables:{...sample,planItems:{}}}).ok).toBe(false)
+})
+
+it('同日重复计划或不支持的备份版本在覆盖前被拒绝',()=>{
+  const file=buildBackup(sample,'cloud')
+  expect(validateBackup({...file,version:BACKUP_VERSION+1}).ok).toBe(false)
+  expect(validateBackup({...file,tables:{...sample,planItems:[...sample.planItems,...sample.planItems]}}).ok).toBe(false)
+})

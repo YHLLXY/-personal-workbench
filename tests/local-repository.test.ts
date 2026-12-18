@@ -5,6 +5,12 @@ describe('LocalRepository', () => {
   let repo: LocalRepository
   beforeEach(() => { localStorage.clear(); repo = new LocalRepository() })
 
+  it('任务表无法解析时不允许新任务覆盖旧内容',async()=>{
+    localStorage.setItem('wb:tasks','[broken')
+    await expect(repo.createTask({title:'测试'})).rejects.toThrow()
+    expect(localStorage.getItem('wb:tasks')).toBe('[broken')
+  })
+
   it('创建任务并读取', async () => {
     const t = await repo.createTask({ title: '完成作业' })
     expect(t.id).toBeTruthy()
