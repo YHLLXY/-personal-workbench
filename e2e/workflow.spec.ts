@@ -61,3 +61,23 @@ test('手动添加及同名标签、精确搜索、320px',async ({page})=>{
   await expect(row).toContainText('下一步 · 试运行')
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(1)
 })
+
+test('安卓软键盘收缩布局时子任务弹窗仍可保存', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 736 })
+  await page.goto('/tasks')
+  await expect(page.locator('meta[name=viewport]')).toHaveAttribute('content', /interactive-widget=resizes-content/)
+  await page.getByLabel('快速添加任务').fill('验收报告#学习#重要')
+  await page.getByText('拆成子任务').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText('添加子任务').click()
+  await dialog.getByLabel('新增子任务').fill('核对')
+  await dialog.getByRole('button', { name: '加一步' }).click()
+  const submit = dialog.getByRole('button', { name: '添加', exact: true })
+  for (const height of [451, 387]) {
+    await page.setViewportSize({ width: 360, height })
+    await expect(submit).toBeInViewport({ ratio: 0.99 })
+    await submit.click({ trial: true })
+  }
+  await submit.click()
+  await expect(page.getByText('下一步 · 核对')).toBeVisible()
+})
