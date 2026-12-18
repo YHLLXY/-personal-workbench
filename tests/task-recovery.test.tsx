@@ -156,3 +156,61 @@ it('取消时中止请求，迟到的结果不进入确认页',async()=>{
   resolve({items:[],ignored:[],ordered:false})
   expect(sessionStorage.length).toBe(0)
 })
+
+// 11-A 当前界面的故障边界。仅用合成草稿，不连接真实登录或模型。
+it('浏览器不能记住批次号时停在确认页，不能冒险提交',async()=>{
+  const create=await reviewOne()
+  const write=vi.spyOn(repository,'createTaskBatch')
+  const set=vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{
+    throw new DOMException('unavailable','QuotaExceededError')
+  })
+  fireEvent.click(create)
+  await screen.findByText(/浏览器无法记录批次号/)
+  expect(write).not.toHaveBeenCalled()
+  expect(screen.getByLabelText('候选任务')).toHaveValue('整理练习册')
+  expect(analyze).toHaveBeenCalledTimes(1)
+  set.mockRestore()
+})
+
+it('保存响应丢失且查回执断网时不提交，恢复后只读核对',async()=>{
+  const write=vi.spyOn(repository,'createTaskBatch').mockRejectedValue(new Error('lost response'))
+  const lookup=vi.spyOn(repository,'taskBatchReceipt').mockRejectedValueOnce(new TypeError('offline'))
+  const create=await reviewOne()
+  fireEvent.click(create)
+  fireEvent.click(create)
+  const retry=await screen.findByText('核对并重试原批次')
+  const key=write.mock.calls[0][0].key
+  expect(sessionStorage.getItem('wb:pending:test:A')).toBe(key)
+  fireEvent.click(retry)
+  await waitFor(()=>expect(lookup).toHaveBeenCalledOnce())
+  await waitFor(()=>expect(retry).toBeEnabled())
+  expect(write).toHaveBeenCalledOnce()
+  expect(screen.getByLabelText('候选任务')).toBeDisabled()
+  lookup.mockResolvedValueOnce([key+'-0'])
+  fireEvent.click(retry)
+  await waitFor(()=>expect(lookup).toHaveBeenCalledTimes(2))
+  await waitFor(()=>expect(retry).toBeEnabled())
+  expect(write).toHaveBeenCalledOnce()
+  expect(analyze).toHaveBeenCalledOnce()
+  expect(lookup.mock.calls).toEqual([[key],[key]])
+})
+
+it('跨账号重新挂载后，旧账号迟到的核对结果不能显示给新账号',async()=>{
+  const qc=new QueryClient()
+  let release!:(ids:string[])=>void
+  const lookup=vi.spyOn(repository,'taskBatchReceipt').mockImplementationOnce(()=>new Promise(r=>{release=r})).mockResolvedValueOnce(null)
+  const write=vi.spyOn(repository,'createTaskBatch')
+  const view=(role:string)=><QueryClientProvider client={qc}>
+    <PendingReceipt key={role} scope={'wb:pending:test:'+role} batchKey={'batch-'+role} finish={vi.fn()}/>
+  </QueryClientProvider>
+  const page=render(view('A'))
+  await waitFor(()=>expect(lookup).toHaveBeenCalledOnce())
+  page.rerender(view('B'))
+  await screen.findByText(/暂未查到回执/)
+  release(['batch-A-0'])
+  await waitFor(()=>expect(qc.isFetching()).toBe(0))
+  expect(screen.queryByText(/上次已创建/)).toBeNull()
+  expect(screen.getByText(/暂未查到回执/)).toBeVisible()
+  expect(write).not.toHaveBeenCalled()
+  expect(analyze).not.toHaveBeenCalled()
+})

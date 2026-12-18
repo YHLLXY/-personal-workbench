@@ -344,11 +344,15 @@ test.describe('动效（v1.34 C：克制档 + reduced-motion 全量降级）', (
 test('今日概览：桌面双栏 820，长标题不会撑出横向滚动条（v1.33）', async ({ page }) => {
   await goto(page, '/tasks')
   await page.getByRole('button', { name: '新建' }).click()
-  await page.getByLabel('任务内容').fill('把这一周所有实验数据按样本重新对齐，并逐条核对异常值与缺失值'.repeat(2))
+  const title='把这一周所有实验数据按样本重新对齐，并逐条核对异常值与缺失值'.repeat(2)
+  await page.getByLabel('任务内容').fill(title)
   await page.getByRole('button', { name: '添加', exact: true }).click()
+  // 仓储可能正在等待跨页写锁，提交点击不能作为任务已经保存的证据。
+  await expect(page.locator('[data-flip-id]').filter({hasText:title})).toBeVisible()
   await goto(page, '/')
   const dlg = page.locator('[data-slot="dialog-content"]').first()
   await expect(dlg).toBeVisible()
+  await expect(dlg.getByText(title, {exact:true})).toBeVisible()
   // 量的是真实布局，不是 class：宽度 820、两栏、无横向溢出
   const m = await dlg.evaluate(el => {
     const grid = el.querySelector('.grid')
