@@ -481,3 +481,22 @@ it('跨账号依赖禁止级联删除，失败不暴露内容',async()=>{
   await login(b)
   expect(await value('id from public.wb_habit_logs')).toBe('lb')
 })
+
+it('候选库只开放六个受控入口，旧批次签名缺失，私有清理不能由应用调用', async () => {
+  const roles = await db.query(`
+    select p.proname, p.prosecdef, p.proconfig,
+      has_function_privilege('anon',p.oid,'execute') as anonymous,
+      has_function_privilege('authenticated',p.oid,'execute') as member
+    from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public' and p.proname in (
+      'wb_issue_batch_v2','wb_submit_batch_v2','wb_lookup_batch_v2','wb_task_ai_ready',
+      'wb_claim_task_analysis','wb_restore_snapshot','wb_create_task_batch','wb_task_batch_receipt')
+    order by p.proname`)
+  expect(roles.rows).toEqual(['wb_claim_task_analysis','wb_issue_batch_v2','wb_lookup_batch_v2',
+    'wb_restore_snapshot','wb_submit_batch_v2','wb_task_ai_ready'].map(proname => ({
+    proname, prosecdef: true, proconfig: ['search_path=""'], anonymous: false, member: true,
+  })))
+  await rejected(() => db.query('select wb_batch.cleanup()'), /permission denied/)
+  await rejected(() => db.query("select public.wb_create_task_batch('old','[]')"), /does not exist/)
+  expect(await count()).toBe(0)
+})

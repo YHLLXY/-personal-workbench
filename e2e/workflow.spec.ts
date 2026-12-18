@@ -81,3 +81,17 @@ test('安卓软键盘收缩布局时子任务弹窗仍可保存', async ({ page 
   await submit.click()
   await expect(page.getByText('下一步 · 核对')).toBeVisible()
 })
+
+test('提前完成明天任务时提示不承诺保留行，撤销回到原排期', async ({ page }) => {
+  await page.goto('/tasks')
+  await page.getByLabel('快速添加任务').fill('明天 14:30 核对清单#重要')
+  await page.getByLabel('保存快速任务').click()
+  const row = page.locator('[data-flip-id]').filter({ hasText: '核对清单' })
+  await row.getByLabel('完成', { exact: true }).click()
+  await expect(page.getByText('「核对清单」', { exact: true })).toBeVisible()
+  await expect(row).toHaveCount(0)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect(row).toContainText('14:30')
+  await expect(row).toContainText('高优先级')
+  await expect(page.getByText(/今天 0 · 完成 0 · 剩余 0/)).toBeVisible()
+})

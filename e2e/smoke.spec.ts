@@ -39,7 +39,7 @@ test('待办闭环：新建 → 显示 → 勾选完成 → toast 撤销 → 再
   await page.getByLabel('完成', { exact: true }).first().click()
   await expect(page.getByText(/今天 1 · 完成 1 · 剩余 0/)).toBeVisible()
   await expect(page.getByText('今天完成 1 项 · 点勾撤销')).toBeVisible()
-  await expect(page.getByText('「E2E 冒烟任务」已划线保留')).toBeVisible()
+  await expect(page.getByText('「E2E 冒烟任务」', { exact: true })).toBeVisible()
   // 撤销路径一：toast「撤销」按钮（Todoist 式），任务回到今日计划
   await page.getByRole('button', { name: '撤销', exact: true }).click()
   await expect(page.getByText(/今天 1 · 完成 0 · 剩余 1/)).toBeVisible()

@@ -113,7 +113,7 @@ export function useTaskActions() {
     }
     opts?.after?.()
     if (!silent) toast.success(opts?.title ?? '已完成', {
-      description: nextDue ? '「' + current.title + '」下次：' + nextDue : '「' + current.title + '」已划线保留',
+      description: nextDue ? '「' + current.title + '」下次：' + nextDue : '「' + current.title + '」',
       action: { label: '撤销', onClick: () => void undo() }, duration: 5000,
     })
     return undo
