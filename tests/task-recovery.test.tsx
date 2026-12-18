@@ -116,3 +116,43 @@ it.each([
   await screen.findByText(/创建 1 项任务/)
   expect(!!screen.queryByText(/请手动分配 #焦点/)).toBe(warn)
 })
+
+it('直接定位待确认安排，返回编辑不保存',async()=>{
+  const write=vi.spyOn(repository,'createTaskBatch')
+  const create=await reviewOne(true)
+  fireEvent.click(screen.getByRole('button',{name:/确认第 1 项的时间/}))
+  expect(screen.getByLabelText('安排方式')).toHaveFocus()
+  fireEvent.change(screen.getByLabelText('安排方式'),{target:{value:'none'}})
+  expect(create).toBeEnabled()
+  fireEvent.change(screen.getByLabelText('子任务'),{target:{value:Array(13).fill('校对').join('\n')}})
+  expect(create).toBeDisabled()
+  fireEvent.click(screen.getByRole('button',{name:/第 1 项.*步骤/}))
+  expect(screen.getByLabelText('子任务')).toHaveFocus()
+  fireEvent.click(screen.getByText('返回'))
+  expect(write).not.toHaveBeenCalled()
+})
+
+it.each([new TypeError('network'),new DOMException('timeout','TimeoutError')])('分析断网或超时不自动重发，保留原文并说明费用 %#',async error=>{
+  const write=vi.spyOn(repository,'createTaskBatch')
+  analyze.mockRejectedValueOnce(error)
+  const raw='明天交申请'
+  render(<QueryClientProvider client={new QueryClient()}><TaskReview scope="test" raw={raw} asTags={[]} initial={null} close={vi.fn()} onSaved={vi.fn()}/></QueryClientProvider>)
+  fireEvent.click(screen.getByText('同意并分析'))
+  await screen.findByText(/再次分析可能计费/)
+  expect(screen.getByText(raw)).toBeVisible()
+  expect(analyze).toHaveBeenCalledTimes(1)
+  expect(write).not.toHaveBeenCalled()
+})
+it('取消时中止请求，迟到的结果不进入确认页',async()=>{
+  let resolve!: (value:unknown)=>void
+  analyze.mockImplementationOnce(()=>new Promise(r=>{resolve=r}))
+  const close=vi.fn()
+  const view=render(<QueryClientProvider client={new QueryClient()}><TaskReview scope="test" raw="买牛奶" asTags={[]} initial={null} close={close} onSaved={vi.fn()}/></QueryClientProvider>)
+  fireEvent.click(screen.getByText('同意并分析'))
+  fireEvent.click(screen.getByText('返回'))
+  expect(close).toHaveBeenCalledOnce()
+  expect(analyze.mock.calls[0][1].aborted).toBe(true)
+  view.unmount()
+  resolve({items:[],ignored:[],ordered:false})
+  expect(sessionStorage.length).toBe(0)
+})

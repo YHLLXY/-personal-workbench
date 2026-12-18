@@ -129,7 +129,12 @@ export function validateAnalysis(raw: unknown, text: string, localDate?:string) 
       priority:it.priority, focus, ...(denied ? {focusBlocked:true} : {}), tags:it.tags, steps:it.steps, evidence:it.evidence})
   }
   items.sort((a,b)=>text.indexOf(a.evidence)-text.indexOf(b.evidence))
-  return { items, ignored: raw.ignored, ordered: raw.ordered }
+  // 独立时刻不代表依赖。只对多项任务、未忽略的明确先后语句提示顺序。
+  const activeText = raw.ignored.reduce((s, fragment) => s.replace(fragment, '。'), text)
+  const ordered = raw.ordered && items.length > 1 &&
+    !/(?:无需|不必|不用|不分|没有)(?:区分|按|考虑)?(?:先后|顺序)|互不依赖/.test(activeText) &&
+    /先[^。！？]{1,100}再|(?:完成|通过|结束|办好|提交|确认|拿到|收到)[^。！？]{0,40}后(?:才|再|方可)|才能|前置任务|依赖于/u.test(activeText)
+  return { items, ignored: raw.ignored, ordered }
 }
 
 // 只检查有多个明确排期的输入。证据或忽略项已覆盖的分句不重建，疑似遗漏只提示用户。

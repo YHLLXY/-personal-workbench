@@ -13,6 +13,7 @@ export type Draft = Omit<Candidate,'tags'|'steps'|'focus'> & {
 }
 
 export async function analyze(body: object, signal: AbortSignal) {
+  if (navigator.onLine === false) throw new Error('当前离线，原文已保留。联网后再整理。')
   const {data:{session}} = await getSupabaseClient().auth.getSession()
   if (!session) throw new Error('请先登录')
   const r = await fetch('/api/task-ai',{method:'POST',signal,headers:{
@@ -39,6 +40,19 @@ export function draftOf(item:Candidate, selected:string|null,today:string,asTags
   return {...item,id:genId(),date,enabled:true, inherited:!!date && !item.date, priority:attrs.priority ?? item.priority,
     focus:!denied && (attrs.focus === true || (item.focus === 'explicit' && !asTags.includes('焦点'))), suggest:!denied && item.focus === 'suggest',
     steps:item.steps.join('\n'), tags:tags.join('，')}
+}
+
+export function draftIssue(d:Draft) {
+  if (!d.enabled) return
+  if (!d.title.trim()) return {field:'title', message:'请填写标题'}
+  if (d.title.trim().length > 200) return {field:'title', message:'标题限 200 字'}
+  if (d.uncertain) return {field:'schedule', message:'时间待确认'}
+  const steps = d.steps.split('\n').map(s=>s.trim()).filter(Boolean)
+  if (steps.length > 12) return {field:'steps', message:'步骤最多 12 条'}
+  if (steps.some(s=>s.length > 200)) return {field:'steps', message:'每个步骤限 200 字'}
+  const tags = normalizeTags(d.tags)
+  if (tags.length > 12) return {field:'tags', message:'标签最多 12 个'}
+  if (tags.some(t=>t.length > 40)) return {field:'tags', message:'每个标签限 40 字'}
 }
 
 export function draftTask(d:Draft): TaskInput {

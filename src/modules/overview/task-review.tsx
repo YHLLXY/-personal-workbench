@@ -1,3 +1,4 @@
+import { ArrowUpRight, ChevronDown, FileText } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -9,7 +10,7 @@ import { genId, todayStr, type Task } from '@/lib/db/types'
 import { batchRows, type TaskBatch } from '@/lib/db/task-batch'
 import { taskKeys } from './api'
 import { attributes, markers } from './task-planning'
-import { analyze, analysisRequest, draftOf, draftTask, type Analysis, type Draft } from './task-analysis'
+import { analyze, analysisRequest, draftOf, draftTask, draftIssue, type Analysis, type Draft } from './task-analysis'
 
 // 逐处核对。相同名称可能在取消项、有效项和未归属片段中各出现一次。
 function unassignedMarkers(raw:string, drafts:Draft[], ignored:string[]) {
@@ -41,6 +42,7 @@ export default function TaskReview({raw,asTags,initial,close,onSaved,demo,scope}
   useEffect(()=>()=>{ active.current?.abort() },[])
   const write = useMutation({mutationFn:(batch:TaskBatch)=>repository.createTaskBatch(batch),retry:false,
     onSuccess:()=>qc.invalidateQueries({queryKey:taskKeys.all})})
+  const today = todayStr()
   const selected = drafts.filter(d=>d.enabled)
   const inputs = selected.map(draftTask)
   const stepCount = inputs.reduce((n,t)=>n+(t.checklist?.length??0),0)
@@ -63,7 +65,9 @@ export default function TaskReview({raw,asTags,initial,close,onSaved,demo,scope}
       setDrafts(result.items.map(item=>draftOf(item,initial,body.localDate,asTags)))
       setAnalysis(result)
     } catch (e) {
-      if (!ctrl.signal.aborted) setError(e instanceof Error ? e.message : '整理失败，原文已保留')
+      if (!ctrl.signal.aborted) setError(e instanceof TypeError || (typeof e === 'object' && e !== null && 'name' in e && e.name==='TimeoutError')
+        ? '连接中断或超时，原文已保留。再次分析可能计费。'
+        : e instanceof Error ? e.message : '整理失败，原文已保留')
     } finally { active.current=null; setWorking(false) }
   }
   async function merge(i:number) {
@@ -121,7 +125,20 @@ export default function TaskReview({raw,asTags,initial,close,onSaved,demo,scope}
     }
     finally { lock.current=false; setChecking(false) }
   }
-  const invalid = !selected.length || selected.some(d=>!d.title.trim() || d.uncertain) || selected.length>12
+  const list = useRef<HTMLDivElement>(null)
+  const issues = drafts.map(draftIssue)
+  const index = issues.findIndex(Boolean)
+  const issue = issues[index]
+  const invalid = !selected.length || !!issue || selected.length>12
+  function locateIssue() {
+    if (!issue) return
+    const row = list.current?.querySelectorAll('fieldset')[index]
+    const control = row?.querySelector<HTMLElement>('[data-field="'+issue.field+'"]')
+    const panel = control?.closest('details')
+    if (panel) panel.open = true
+    control?.focus()
+    control?.scrollIntoView?.({block:'center'})
+  }
   function dismiss() {
     if (write.isPending || lock.current) return
     active.current?.abort()
@@ -130,24 +147,35 @@ export default function TaskReview({raw,asTags,initial,close,onSaved,demo,scope}
   }
   return <Dialog open onOpenChange={o=>{ if (!o) dismiss() }}>
     <DialogContent className="max-h-[92dvh] flex flex-col gap-2 overflow-hidden px-3 py-3 sm:max-w-xl sm:p-5 motion-reduce:animate-none [&>button]:size-11 [&>button]:top-0 [&>button]:right-0">
-      <DialogHeader className="min-h-8 justify-center pl-1 pr-9"><DialogTitle>{saved ? '已创建 '+saved.length+' 项任务' : demo ? '待办整理示例' : 'DeepSeek 整理待办'}</DialogTitle></DialogHeader>
-      <div className="overflow-y-auto overscroll-contain min-h-0 space-y-2 text-sm px-1">
+      <DialogHeader className="min-h-8 justify-center pl-1 pr-9"><DialogTitle className="text-left font-semibold">{saved ? '已创建 '+saved.length+' 项任务' : demo ? '待办整理示例' : analysis ? '核对待办' : 'DeepSeek 整理待办'}</DialogTitle></DialogHeader>
+      <div ref={list} className="overflow-y-auto overscroll-contain min-h-0 space-y-2 text-sm px-1">
         {saved ? saved.map(t=><button key={t.id} className="block min-h-11 text-left break-all" onClick={()=>onSaved(t.dueDate)}>
           {t.status==='someday'?'将来':t.dueDate ?? '待安排'}　{t.title} ›</button>) : <>
           {demo && <p className="mb-2 bg-primary/10 p-3 rounded-xl">这是内置示例。可以改动和拆合，不会调用模型或保存任务。</p>}
-          <details open={!analysis}><summary className="min-h-11 cursor-pointer leading-[44px] text-muted-foreground">输入原文 · {raw.length}/3000</summary>
-            <p className="whitespace-pre-wrap break-all py-2 text-foreground/85">{raw}</p>
+          <details key={analysis?'review':'input'} className="group rounded-lg bg-muted/60 px-3" open={!analysis}>
+            <summary className="flex min-h-11 list-none items-center gap-2 text-sm cursor-pointer text-primary-ink [&::-webkit-details-marker]:hidden">
+              <FileText aria-hidden className="size-4 shrink-0"/>
+              {analysis?'核对原文':'输入原文'}
+              <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+                {analysis?.ignored.length ? analysis.ignored.length+' 段未列入待办' : raw.length+'/3000'}
+              </span>
+              <ChevronDown aria-hidden className="size-4 shrink-0 motion-safe:transition-transform group-open:rotate-180"/>
+            </summary>
+            <p className="whitespace-pre-wrap break-all pb-3 leading-relaxed">{raw}</p>
+            {!!analysis?.ignored.length && <div className="border-t py-3">
+              <p className="text-xs text-muted-foreground">未列入待办的片段</p>
+              {analysis.ignored.map((line,i)=><p className="mt-1 break-all" key={i}>{line}</p>)}
+            </div>}
           </details>
           {!analysis && <p>仅将本段文字、本地日期时间、时区与所选日期发送给 DeepSeek。不会发送已有任务。分析可能产生费用，确认创建前不会写入任务。</p>}
           {working && <p role="status">正在整理，可取消。已发出的请求可能计费。</p>}
           {analysis && <>
-            {date !== todayStr() && <p role="alert">日期已变，以下仍为分析时确定的日期，请复核。</p>}
-            {analysis.ordered && <p>仅按顺序列出，未设置前置锁。</p>}
-            {analysis.ignored.length>0 && <details><summary className="min-h-11 cursor-pointer leading-[44px] text-muted-foreground">未列入待办的片段</summary>{analysis.ignored.map((line,i)=><p className="break-all" key={i}>{line}</p>)}</details>}
+            {date !== today && <p role="alert">日期已变，以下仍为分析时确定的日期，请复核。</p>}
+            {analysis.ordered && selected.length>1 && <p className="border-l-2 border-primary pl-3 text-sm">已按原文顺序排列，各项仍可单独完成。</p>}
             {!!unassigned.length && <p role="alert" className="break-all">请手动分配 {unassigned.map(n=>'#'+n+(attributes.includes(n)?'（属性）':'')).join(' ')}</p>}
             {!drafts.length && <p>未找到可执行事项，请返回核对原文。</p>}
             {before && !frozen && <button className="h-11 underline" onClick={()=>{setDrafts(before); setBefore(undefined)}}>撤销拆分或合并</button>}
-            {drafts.map((d,i)=><DraftEditor key={d.id} draft={d} disabled={!!frozen} defaultDate={initial??date}
+            {drafts.map((d,i)=><DraftEditor today={today} key={d.id} draft={d} disabled={!!frozen} defaultDate={initial??date}
               duplicate={existing.some(t=>t.title===d.title.trim() && t.dueDate===d.date)}
               change={patch=>change(d.id,patch)}
               merge={i>0 && d.enabled && drafts[i-1].enabled ? ()=>void merge(i) : undefined}
@@ -156,6 +184,11 @@ export default function TaskReview({raw,asTags,initial,close,onSaved,demo,scope}
           </>}
         </>}
       </div>
+      {issue && !frozen && !saved && <button type="button" onClick={locateIssue}
+        className="flex min-h-11 shrink-0 items-center justify-between gap-2 rounded-lg bg-accent/50 px-3 text-left text-sm font-medium text-accent-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+        {issue.field==='schedule' ? '确认第 '+(index+1)+' 项的时间' : '第 '+(index+1)+' 项 · '+issue.message}
+        <ArrowUpRight aria-hidden className="size-4 shrink-0"/>
+      </button>}
       {error && <p role="alert" className="max-h-[25dvh] overflow-y-auto text-sm text-destructive">{error}</p>}
       {!saved && <div className="flex shrink-0 flex-wrap gap-2 border-t pt-3">
         <Button className="h-11" variant="outline" disabled={write.isPending || checking} onClick={dismiss}>返回</Button>

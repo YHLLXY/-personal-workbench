@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import handler, { validateAnalysis } from '../api/task-ai'
-import { draftOf, draftTask, type Candidate } from '../src/modules/overview/task-analysis'
+import { analyze, draftOf, draftTask, type Candidate } from '../src/modules/overview/task-analysis'
 import { LocalRepository } from '../src/lib/db/local-repository'
 
 const {auth,rpc}=vi.hoisted(()=>({auth:vi.fn(),rpc:vi.fn()}))
@@ -164,4 +164,66 @@ it.each([
     expect(res.status).toHaveBeenCalledWith(422)
     expect(res.json).toHaveBeenCalledWith({error:'missing_schedule'})
   }else expect(res.json).toHaveBeenCalledWith({...data,ignored})
+})
+
+it.each([
+  ['今晚 23:50 锁门','明天 00:10 关水泵',false],
+  ['先完成校对','再交稿',true],
+  ['不用按顺序，先买花','再读书也行',false],
+  ['申请门禁','审批通过后才能领钥匙',true],
+  ['读书','另买水果',false],
+  ['准备采访','写提纲',false],
+] as const)('仅在原文支持任务先后时展示顺序 %s', (a,b,want)=>{
+  const items=[a,b].map(evidence=>({...example,evidence,title:evidence,steps:[],tags:[],date:null}))
+  const raw=a+'，'+b+'。引用“先申请再出行”'
+  const result=validateAnalysis({items,ordered:true,ignored:['先申请再出行']},raw)!
+  expect(result.ordered).toBe(want)
+  expect(result.items).toHaveLength(2)
+})
+it('单一成果中的步骤不会变成多个任务的前置提示',()=>{
+  const item={...example,evidence:'先核对数据再提交报告'}
+  const result=validateAnalysis({items:[item],ordered:true,ignored:[]},item.evidence)!
+  expect(result.ordered).toBe(false)
+  expect(result.items[0].steps).toEqual(example.steps)
+})
+it('混合优先级的批次导出恢复后按编号核验原批次，保留用户任务字段',async()=>{
+  localStorage.clear()
+  const repo=new LocalRepository()
+  const batch={key:'backup-ordered',createdAt:'2026-12-18T12:00:00Z',inputs:[
+    {title:'一',priority:'low' as const,tags:['原稿'],focus:true,dueDate:'2026-12-20',dueTime:'09:20',checklist:[{id:'a',text:'整理',done:false}]},
+    {title:'二',priority:'high' as const},
+  ]}
+  const rows=await repo.createTaskBatch(batch)
+  const {buildBackup,validateBackup}=await import('../src/lib/backup')
+  const json=JSON.stringify(buildBackup(await repo.exportAll(),'local'))
+  expect(json).not.toMatch(/receipt|digest|access_token|evidence|refresh_token|api_key/i)
+  const check=validateBackup(JSON.parse(json))
+  if(!check.ok) throw Error('backup invalid')
+  localStorage.clear()
+  await repo.importAll(check.tables)
+  expect(await repo.createTaskBatch(batch)).toEqual(rows)
+  expect(await repo.listTasks()).toHaveLength(2)
+  expect(await repo.taskBatchReceipt(batch.key)).toEqual(rows.map(r=>r.id))
+  await expect(repo.createTaskBatch({...batch,inputs:[{title:'不同'}]})).rejects.toThrow()
+})
+
+it('离线点击分析不请求会话或模型',async()=>{
+  vi.stubGlobal('navigator',{onLine:false})
+  const send=vi.fn()
+  vi.stubGlobal('fetch',send)
+  await expect(analyze({},new AbortController().signal)).rejects.toThrow('当前离线')
+  expect(send).not.toHaveBeenCalled()
+})
+it('备份恢复保留完成状态和已完成步骤，不把回执带到新设备',async()=>{
+  const repo=new LocalRepository()
+  localStorage.clear()
+  const [task]=await repo.createTaskBatch({key:'done-restore',createdAt:new Date().toISOString(),inputs:[draftTask(draftOf(example,null,'2026-12-13',[]))]})
+  const done=await repo.updateTask(task.id,{status:'done',checklist:task.checklist?.map(s=>({...s,done:true}))})
+  const {buildBackup,validateBackup}=await import('../src/lib/backup')
+  const backup=validateBackup(JSON.parse(JSON.stringify(buildBackup(await repo.exportAll(),'local'))))
+  if (!backup.ok) throw Error('backup rejected')
+  localStorage.clear()
+  await repo.importAll(backup.tables)
+  expect(await repo.listTasks()).toEqual([done])
+  expect(await repo.taskBatchReceipt('done-restore')).toBeNull()
 })
