@@ -62,6 +62,7 @@ export class LocalRepository implements WorkbenchRepository {
     })
   }
   async issueTaskBatch() {
+    if (import.meta.env.MODE === 'rollback') throw Error('安全回退期间已关闭恢复和批量写入。')
     return taskAccess(()=>{
       const entries=Object.keys(localStorage).filter(k=>k.startsWith(ledger)).map(registration)
         .filter((r):r is Registration=>!!r)
@@ -82,6 +83,7 @@ export class LocalRepository implements WorkbenchRepository {
     })
   }
   async createTaskBatch(batch: TaskBatch) {
+    if (import.meta.env.MODE === 'rollback') throw Error('安全回退期间已关闭恢复和批量写入。')
     const rows=batchRows(batch)
     const bytes=new TextEncoder().encode(JSON.stringify(rows))
     const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).join('.')
@@ -331,6 +333,7 @@ export class LocalRepository implements WorkbenchRepository {
   }
 
   async importAll(tables: BackupTables) {
+    if (import.meta.env.MODE === 'rollback') throw Error('安全回退期间已关闭恢复和批量写入。')
     return taskAccess(() => {
       if (backupKeys.some(key => !Array.isArray(tables[key]))) throw Error('备份缺少业务表，未覆盖。')
       // 仅恢复已写入的业务表，不清除回执、订阅或偏好。写入前完成序列化。

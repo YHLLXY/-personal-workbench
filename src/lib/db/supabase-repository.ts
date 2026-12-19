@@ -142,6 +142,7 @@ export class SupabaseRepository implements WorkbenchRepository {
 
   async listTasks() { const { data, error } = await this.sb.from('wb_tasks').select('*').order('sort', { ascending: false }); if (error) throw error; return (data ?? []).map(taskFromRow) }
   async issueTaskBatch() {
+    if (import.meta.env.MODE === 'rollback') throw Error('安全回退期间已关闭恢复和批量写入。')
     const {data,error}=await this.sb.rpc('wb_issue_batch_v2')
     if (error) throw error
     return batchKey(data)
@@ -152,6 +153,7 @@ export class SupabaseRepository implements WorkbenchRepository {
     return parseReceipt(key,data)
   }
   async createTaskBatch(batch: TaskBatch) {
+    if (import.meta.env.MODE === 'rollback') throw Error('安全回退期间已关闭恢复和批量写入。')
     const rows = batchRows(batch)
     const {data,error} = await this.sb.rpc('wb_submit_batch_v2', {
       k:batch.key, payload:rows.map(taskToRow),
@@ -387,6 +389,7 @@ export class SupabaseRepository implements WorkbenchRepository {
   }
 
   async importAll(tables: BackupTables) {
+    if (import.meta.env.MODE === 'rollback') throw Error('安全回退期间已关闭恢复和批量写入。')
     const snapshot:Record<string,unknown[]>={}
     for (const key of Object.keys(TABLES) as (keyof BackupTables)[]) {
       if (!Array.isArray(tables[key])) throw Error('备份缺少业务表，未提交恢复。')

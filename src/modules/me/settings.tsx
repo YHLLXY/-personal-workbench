@@ -284,6 +284,7 @@ function DataSection() {
   }
 
   async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
+    if (import.meta.env.MODE === 'rollback') return
     const file = e.target.files?.[0]
     e.target.value = '' // 允许重复选择同一文件
     if (!file || importing || exporting) return
@@ -325,19 +326,23 @@ function DataSection() {
           </div>
           <Button size="sm" variant="outline" onClick={handleExport} disabled={exporting || importing}>{exporting ? '校验中…' : '导出'}</Button>
         </div>
-        <div className="flex items-center gap-3 px-4 py-3">
-          <Upload className="size-4 shrink-0 text-primary-ink" strokeWidth={1.7} />
-          <div className="min-w-0 flex-1">
-            <div className="text-sm">导入恢复</div>
-            <p className="mt-0.5 text-xs text-muted-foreground">{isCloudMode?'仅限授权恢复窗口，覆盖本人 13 张业务表。':'将覆盖本机 13 张业务表。'}请先导出并确认下载。仅接受新版备份，最多 8 MiB。</p>
+        {import.meta.env.MODE === 'rollback' ? (
+          <p className="px-4 py-3 text-sm text-muted-foreground">安全回退期间，恢复已关闭。仍可导出备份和手动管理待办。</p>
+        ) : (
+          <div className="flex items-center gap-3 px-4 py-3">
+            <Upload className="size-4 shrink-0 text-primary-ink" strokeWidth={1.7} />
+            <div className="min-w-0 flex-1">
+              <div className="text-sm">导入恢复</div>
+              <p className="mt-0.5 text-xs text-muted-foreground">{isCloudMode?'仅限授权恢复窗口，覆盖本人 13 张业务表。':'将覆盖本机 13 张业务表。'}请先导出并确认下载。仅接受新版备份，最多 8 MiB。</p>
+            </div>
+            {/* relative：sr-only 是 absolute，无 positioned 祖先时会以文档为基准撑出页面级滚动（v1.24 壳层滚动 bug 根因） */}
+            <label className="relative cursor-pointer">
+              <span className="sr-only">选择备份文件</span>
+              <input type="file" accept=".json" className="hidden" disabled={importing || exporting} onChange={handleImportFile} />
+              <Button type="button" variant="outline" size="sm" disabled={importing || exporting} tabIndex={-1}>{importing?'恢复中…':'导入'}</Button>
+            </label>
           </div>
-          {/* relative：sr-only 是 absolute，无 positioned 祖先时会以文档为基准撑出页面级滚动（v1.24 壳层滚动 bug 根因） */}
-          <label className="relative cursor-pointer">
-            <span className="sr-only">选择备份文件</span>
-            <input type="file" accept=".json" className="hidden" disabled={importing || exporting} onChange={handleImportFile} />
-            <Button type="button" variant="outline" size="sm" disabled={importing || exporting} tabIndex={-1}>{importing?'恢复中…':'导入'}</Button>
-          </label>
-        </div>
+        )}
         <div className="flex items-center gap-3 px-4 py-3">
           <HardDrive className="size-4 shrink-0 text-primary-ink" strokeWidth={1.7} />
           <div className="min-w-0 flex-1 text-sm">{isCloudMode ? '数据在云端同步' : '本地存储占用'}</div>

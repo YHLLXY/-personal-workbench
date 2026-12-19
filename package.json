@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:rollback": "tsc -b && vite build --mode rollback --outDir dist-rollback && node scripts/check-rollback.mjs",
     "preview": "vite preview",
     "lint": "oxlint",
     "test": "vitest run --passWithNoTests",

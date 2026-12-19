@@ -32,7 +32,7 @@ function ScopedQuickTask({today,initial,onSaved,scope}:{
     try { return scope ? sessionStorage.getItem(scope) : null } catch { return null }
   }
   const [pending,setPending]=useState(readPending)
-  const enabled=!!scope && import.meta.env.TASK_AI_ENABLED === true
+  const enabled=import.meta.env.MODE !== 'rollback' && !!scope && import.meta.env.TASK_AI_ENABLED === true
   const { create } = useTaskMutations()
   const s = useCapture(today, initial)
   const { raw, task } = s
@@ -92,7 +92,7 @@ function ScopedQuickTask({today,initial,onSaved,scope}:{
       catch { toast.error('无法清除核对记录，请检查会话存储。'); return }
       setPending(readPending())
     }}/>}
-    {review && <Suspense fallback={<p role="status">正在打开整理预览…</p>}>
+    {enabled && review && <Suspense fallback={<p role="status">正在打开整理预览…</p>}>
       <TaskReview key={raw} scope={scope} raw={raw} asTags={s.asTags} initial={initial} close={() => {setReview(false); setPending(readPending())}}
         onSaved={date => { setReview(false); s.change(''); onSaved(date) }}/>
     </Suspense>}

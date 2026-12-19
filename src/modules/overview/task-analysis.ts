@@ -13,6 +13,7 @@ export type Draft = Omit<Candidate,'tags'|'steps'|'focus'> & {
 }
 
 export async function analyze(body: object, signal: AbortSignal) {
+  if (import.meta.env.MODE === 'rollback') throw Error('安全回退期间已关闭待办 AI。')
   if (navigator.onLine === false) throw new Error('当前离线，原文已保留。联网后再整理。')
   const {data:{session}} = await getSupabaseClient().auth.getSession()
   if (!session) throw new Error('请先登录')

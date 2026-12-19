@@ -231,3 +231,12 @@ it('备份恢复保留完成状态和已完成步骤，不把回执带到新设�
   expect(await repo.listTasks()).toEqual([done])
   expect(await repo.taskBatchReceipt(task.id.slice(0,-2))).toBeNull()
 })
+
+it('回退时仅关闭服务端开关也会在鉴权和计费之前拒绝请求',async()=>{
+  const fetcher=setup()
+  vi.stubEnv('TASK_AI_ENABLED','false')
+  expect((await send()).status).toHaveBeenCalledWith(503)
+  expect(auth).not.toHaveBeenCalled()
+  expect(rpc).not.toHaveBeenCalled()
+  expect(fetcher).not.toHaveBeenCalled()
+})
