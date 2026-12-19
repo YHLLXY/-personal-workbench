@@ -180,7 +180,7 @@ export default function TaskReview({raw,asTags,initial,close,onSaved,demo,scope}
     else close()
   }
   return <Dialog open onOpenChange={o=>{ if (!o) dismiss() }}>
-    <DialogContent className="max-h-[92dvh] flex flex-col gap-2 overflow-hidden px-3 py-3 sm:max-w-xl sm:p-5 motion-reduce:animate-none [&>button]:size-11 [&>button]:top-0 [&>button]:right-0">
+    <DialogContent className="max-h-[92dvh] flex flex-col gap-2 overflow-hidden px-3 py-3 sm:max-w-xl sm:p-5 [&>button]:size-11 [&>button]:top-0 [&>button]:right-0">
       <DialogHeader className="min-h-8 justify-center pl-1 pr-9"><DialogTitle className="text-left font-semibold">{saved ? '已创建 '+saved.length+' 项任务' : demo ? '待办整理示例' : analysis ? '核对待办' : 'DeepSeek 整理待办'}</DialogTitle></DialogHeader>
       <div ref={list} className="overflow-y-auto overscroll-contain min-h-0 space-y-2 text-sm px-1">
         {saved ? saved.map(t=><button key={t.id} className="block min-h-11 text-left break-all" onClick={()=>onSaved(t.dueDate)}>

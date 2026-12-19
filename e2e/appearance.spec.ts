@@ -124,3 +124,29 @@ test('三档开场在前台的总时长',async ({page})=>{
     expect(Math.abs(times.sort((a,b)=>a-b)[2]-seconds*1000)).toBeLessThanOrEqual(100)
   }
 })
+
+for (const reducedMotion of ['reduce','no-preference'] as const) {
+  test('AI 整理弹窗和遮罩遵循动态效果偏好 '+reducedMotion,async({page})=>{
+    await page.emulateMedia({reducedMotion})
+    await page.goto('/settings')
+    await page.getByText('体验 AI 整理示例').click()
+    const dialog=page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    for(const slot of ['dialog-content','dialog-overlay']){
+      const element=page.locator('[data-slot="'+slot+'"]').last()
+      await expect(element).toHaveCSS('animation-name',reducedMotion==='reduce'?'none':'enter')
+      const exit=await element.evaluate(el=>{
+        const clone=el.cloneNode(false) as HTMLElement
+        clone.removeAttribute('data-open')
+        clone.setAttribute('data-closed','')
+        document.body.appendChild(clone)
+        const name=getComputedStyle(clone).animationName
+        clone.remove()
+        return name
+      })
+      expect(exit).toBe(reducedMotion==='reduce'?'none':'exit')
+    }
+    await dialog.getByRole('button',{name:'返回'}).click()
+    await expect(dialog).toHaveCount(0)
+  })
+}

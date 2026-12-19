@@ -122,6 +122,11 @@
 /* 全站统一的 reduced-motion 降级：上面所有入场动画一次性关掉 */
 @media (prefers-reduced-motion: reduce) {
   .page-enter, .card-enter, .sheet-enter, .fade-rise { animation: none; }
+  /* 非分层样式覆盖 Tailwind 的 data-open / data-closed，包含遮罩和退出。 */
+  [data-slot="dialog-content"], [data-slot="dialog-overlay"] {
+    animation: none;
+    transition: none;
+  }
 }
 
 /* 首页 12 列 Bento（v1.33）：网格单元撑满行高，卡片内容区吸收多余高度。
