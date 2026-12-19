@@ -38,6 +38,10 @@ export async function prepareLab(db:PGlite){
   await db.exec(candidate)
   await db.exec(migration('022_atomic_restore'))
   await db.exec(migration('022_atomic_restore'))
+  for(const name of ['023_snapshot','024_guard_writes']){
+    await db.exec(migration(name))
+    await db.exec(migration(name))
+  }
   await db.exec(`create or replace function wb_batch.now_at() returns timestamptz
     language sql set search_path='' as $$ select at_time from lab.clock $$`)
 }

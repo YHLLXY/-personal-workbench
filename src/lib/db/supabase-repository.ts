@@ -101,15 +101,15 @@ function pushSubFromRow(r: Row): PushSubscriptionRow {
   return { id: String(r.id), endpoint: String(r.endpoint), keysP256dh: String(r.keys_p256dh), keysAuth: String(r.keys_auth), userAgent: r.user_agent as string | null, createdAt: String(r.created_at) }
 }
 
-function taskToRow(t: Task) { return { id: t.id, title: t.title, focus: t.focus, priority: t.priority, status: t.status, due_date: t.dueDate, due_time: t.dueTime, tags: t.tags, sort: t.sort, completed_at: t.completedAt, created_at: t.createdAt, repeat: t.repeat ?? null, checklist: t.checklist ?? null, note: t.note ?? null, goal_id: t.goalId ?? null, progress_amount: t.progressAmount ?? null } }
+function taskToRow(t: Task) { return { focus_date:t.focusDate, id: t.id, title: t.title, focus: t.focus, priority: t.priority, status: t.status, due_date: t.dueDate, due_time: t.dueTime, tags: t.tags, sort: t.sort, completed_at: t.completedAt, created_at: t.createdAt, repeat: t.repeat ?? null, checklist: t.checklist ?? null, note: t.note ?? null, goal_id: t.goalId ?? null, progress_amount: t.progressAmount ?? null } }
 function habitToRow(h: Habit) { return { id: h.id, name: h.name, icon: h.icon, color: h.color, target_per_day: h.targetPerDay, active: h.active, created_at: h.createdAt } }
 function logToRow(l: HabitLog) { return { id: l.id, habit_id: l.habitId, log_date: l.logDate, count: l.count } }
 function focusToRow(s: FocusSession) { return { id: s.id, start_at: s.startAt, minutes: s.minutes, note: s.note, task_id: s.taskId ?? null } }
 function examToRow(e: Exam) { return { id: e.id, title: e.title, exam_date: e.examDate, exam_time: e.examTime, subject: e.subject, note: e.note, created_at: e.createdAt } }
-function noteToRow(n: Note) { return { id: n.id, content: n.content, tags: n.tags, archived: n.archived, pinned:n.pinned, created_at: n.createdAt, updated_at: n.updatedAt } }
-function paperToRow(p: Paper) { return { id: p.id, title: p.title, authors: p.authors, arxiv_id: p.arxivId, url: p.url, status: p.status, rating: p.rating, note: p.note, created_at: p.createdAt, type: p.type ?? 'paper', folder_id: p.folderId ?? null, tags: p.tags ?? [], content: p.content ?? null, summary: p.summary ?? null, keywords: p.keywords ?? [], source: p.source ?? null, finished_at:p.finishedAt ?? null } }
-function goalToRow(g: StudyGoal) { return { id: g.id, title: g.title, target: g.target, progress: g.progress, deadline: g.deadline, status: g.status, note: g.note, exam_id: g.examId ?? null, completed_at:g.completedAt } }
-function folderToRow(f: Folder) { return { id: f.id, name: f.name, parent_id: f.parentId, sort: f.sort } }
+function noteToRow(n: Note) { return { tag:n.tag, id: n.id, content: n.content, tags: n.tags, archived: n.archived, pinned:n.pinned, created_at: n.createdAt, updated_at: n.updatedAt } }
+function paperToRow(p: Paper) { return { file_url:p.fileUrl, id: p.id, title: p.title, authors: p.authors, arxiv_id: p.arxivId, url: p.url, status: p.status, rating: p.rating, note: p.note, created_at: p.createdAt, type: p.type ?? 'paper', folder_id: p.folderId ?? null, tags: p.tags ?? [], content: p.content ?? null, summary: p.summary ?? null, keywords: p.keywords ?? [], source: p.source ?? null, finished_at:p.finishedAt ?? null } }
+function goalToRow(g: StudyGoal) { return { created_at:g.createdAt, id: g.id, title: g.title, target: g.target, progress: g.progress, deadline: g.deadline, status: g.status, note: g.note, exam_id: g.examId ?? null, completed_at:g.completedAt } }
+function folderToRow(f: Folder) { return { created_at:f.createdAt, id: f.id, name: f.name, parent_id: f.parentId, sort: f.sort } }
 function healthToRow(l: HealthLog) { return { id: l.id, log_date: l.logDate, type: l.type, value: l.value } }
 function reviewToRow(r: Review) { return { id: r.id, review_date: r.reviewDate, mood: r.mood, achievements: r.achievements, reflection: r.reflection, gratitude: r.gratitude, learnings: r.learnings, summary: r.summary, plan_tomorrow: r.planTomorrow, score: r.score, updated_at: r.updatedAt } }
 function planItemToRow(p: PlanItem) { return { plan_date: p.planDate, task_id: p.taskId, title: p.title, goal_id: p.goalId, amount: p.amount, done_at: p.doneAt, moved_to: p.movedTo, created_at: p.createdAt } }
@@ -172,47 +172,40 @@ export class SupabaseRepository implements WorkbenchRepository {
     const { data, error } = await this.sb.from('wb_tasks').update({ title: p.title, focus: p.focus, priority: p.priority, status: p.status, due_date: p.dueDate, due_time: p.dueTime, tags: p.tags, sort: p.sort, completed_at: taskCompletionTime(p), repeat: p.repeat, checklist: p.checklist, note: p.note, goal_id: p.goalId, progress_amount: p.progressAmount }).eq('id', id).select().single()
     if (error) throw error; return taskFromRow(data)
   }
-  async deleteTask(id: string) { const { error } = await this.sb.from('wb_tasks').delete().eq('id', id); if (error) throw error }
-  // upsert 而不是 insert：撤销可能连点两次（或本地已乐观写回），命中同一 id 应当是幂等的
-  async restoreTask(t: Task) {
-    const { data, error } = await this.sb.from('wb_tasks').upsert(taskToRow(t), { onConflict: 'id' }).select().single()
-    if (error) throw error; return taskFromRow(data)
+  private async remove(kind: string, id: string, day?: string) {
+    const {data,error}=await this.sb.rpc('wb_delete_item',{kind,item_id:id,day_key:day ?? null})
+    if (error || data!==true) throw Error('删除未确认，请刷新核对。')
   }
 
-  // —— 每日计划项（v1.35，迁移 019）——
-  // user_id 显式写入（而不依赖库里的 default auth.uid()）：onConflict 需要它以命中主键，
-  // 且 v1.28.7 的教训是「拿不到用户时绝不能把空串当 uuid 送进库」——这里拿不到就抛可读错误。
-  private uid: string | null = null
-  private async userId(): Promise<string> {
-    if (this.uid === null) {
-      const { data } = await this.sb.auth.getUser()
-      const id = data?.user?.id
-      if (!id) throw new Error('未登录：写每日计划项需要登录态')
-      this.uid = id
-    }
-    return this.uid
+  private async merge(kind: string, item: Row): Promise<Row> {
+    const {data,error}=await this.sb.rpc('wb_merge_item',{kind,item})
+    if (error || !data || typeof data!=='object' || Array.isArray(data)) throw Error('保存未确认，请刷新核对。')
+    return data
   }
+
+  async deleteTask(id: string) { await this.remove('wb_tasks',id) }
+  async restoreTask(t: Task) {
+    return taskFromRow(await this.merge('wb_tasks',taskToRow(t)))
+  }
+
   async listPlanItems() {
     const { data, error } = await this.sb.from('wb_plan_items').select('*').order('plan_date', { ascending: false })
     if (error) throw error
     return (data ?? []).map(planItemFromRow)
   }
   async upsertPlanItem(input: PlanItemInput) {
-    // 只把**传入**的列放进 set：undefined 键被 JSON 序列化丢弃，PostgREST 就不会覆盖已有值
+    // 合并函数按实际传入的键更新，未传的字段保留原值。
     // （完成一条已物化的计划项时不能把 moved_to 顺手清掉）
-    const payload: Record<string, unknown> = { user_id: await this.userId(), plan_date: input.planDate, task_id: input.taskId }
+    const payload: Record<string, unknown> = { plan_date: input.planDate, task_id: input.taskId }
     if (input.title !== undefined) payload.title = input.title
     if (input.goalId !== undefined) payload.goal_id = input.goalId
     if (input.amount !== undefined) payload.amount = input.amount
     if (input.doneAt !== undefined) payload.done_at = input.doneAt
     if (input.movedTo !== undefined) payload.moved_to = input.movedTo
-    const { data, error } = await this.sb.from('wb_plan_items').upsert(payload, { onConflict: 'user_id,plan_date,task_id' }).select().single()
-    if (error) throw error
-    return planItemFromRow(data)
+    return planItemFromRow(await this.merge('wb_plan_items',payload))
   }
   async deletePlanItem(planDate: string, taskId: string) {
-    const { error } = await this.sb.from('wb_plan_items').delete().eq('plan_date', planDate).eq('task_id', taskId)
-    if (error) throw error
+    await this.remove('wb_plan_items',taskId,planDate)
   }
 
   async listHabits() { const { data, error } = await this.sb.from('wb_habits').select('*').order('created_at'); if (error) throw error; return (data ?? []).map(habitFromRow) }
@@ -224,18 +217,11 @@ export class SupabaseRepository implements WorkbenchRepository {
     const { data, error } = await this.sb.from('wb_habits').update({ name: p.name, icon: p.icon, color: p.color, target_per_day: p.targetPerDay, active: p.active }).eq('id', id).select().single()
     if (error) throw error; return habitFromRow(data)
   }
-  async deleteHabit(id: string) {
-    const { error } = await this.sb.from('wb_habits').delete().eq('id', id)
-    if (error) throw error
-    // 联动：自我提升行动解除与已删习惯的关联（避免悬空 habitId）
-    const { error: gaErr } = await this.sb.from('wb_growth_actions').update({ habit_id: null }).eq('habit_id', id)
-    if (gaErr) throw gaErr
-  }
+  async deleteHabit(id: string) { await this.remove('wb_habits',id) }
   async listHabitLogs() { const { data, error } = await this.sb.from('wb_habit_logs').select('*'); if (error) throw error; return (data ?? []).map(logFromRow) }
   async setHabitLog(habitId: string, logDate: string, count: number) {
     // 注意：迁移中 id 无默认值，insert 载荷必须带 id（质量审阅发现 I-2 修正）
-    const { error } = await this.sb.from('wb_habit_logs').upsert({ id: genId(), habit_id: habitId, log_date: logDate, count }, { onConflict: 'habit_id,log_date' })
-    if (error) throw error
+    await this.merge('wb_habit_logs',{id:genId(),habit_id:habitId,log_date:logDate,count})
   }
 
   async listFocusSessions() { const { data, error } = await this.sb.from('wb_focus_sessions').select('*').order('start_at', { ascending: false }); if (error) throw error; return (data ?? []).map(focusFromRow) }
@@ -248,7 +234,7 @@ export class SupabaseRepository implements WorkbenchRepository {
   async listExams() { const { data, error } = await this.sb.from('wb_exams').select('*').order('exam_date'); if (error) throw error; return (data ?? []).map(examFromRow) }
   async createExam(input: ExamInput) { const { data, error } = await this.sb.from('wb_exams').insert({ id: genId(), title: input.title, exam_date: input.examDate, exam_time: input.examTime ?? null, subject: input.subject ?? null, note: input.note ?? null }).select().single(); if (error) throw error; return examFromRow(data) }
   async updateExam(id: string, p: Partial<Exam>) { const { data, error } = await this.sb.from('wb_exams').update({ title: p.title, exam_date: p.examDate, exam_time: p.examTime, subject: p.subject, note: p.note }).eq('id', id).select().single(); if (error) throw error; return examFromRow(data) }
-  async deleteExam(id: string) { const { error } = await this.sb.from('wb_exams').delete().eq('id', id); if (error) throw error }
+  async deleteExam(id: string) { await this.remove('wb_exams',id) }
 
   async listStudyGoals() { const { data, error } = await this.sb.from('wb_study_goals').select('*').order('created_at'); if (error) throw error; return (data ?? []).map(goalFromRow) }
   async createStudyGoal(input: StudyGoalInput) {
@@ -260,14 +246,14 @@ export class SupabaseRepository implements WorkbenchRepository {
     const { data, error } = await this.sb.from('wb_study_goals').update({ title: p.title, target: p.target, progress: p.progress, deadline: p.deadline, status: p.status, note: p.note, ...(p.examId !== undefined ? { exam_id: p.examId } : {}), completed_at: p.status === 'done' ? new Date().toISOString() : p.status !== undefined ? null : p.completedAt !== undefined ? p.completedAt : undefined }).eq('id', id).select().single()
     if (error) throw error; return goalFromRow(data)
   }
-  async deleteStudyGoal(id: string) { const { error } = await this.sb.from('wb_study_goals').delete().eq('id', id); if (error) throw error }
+  async deleteStudyGoal(id: string) { await this.remove('wb_study_goals',id) }
 
   async listNotes() { const { data, error } = await this.sb.from('wb_notes').select('*').order('pinned', { ascending: false }).order('updated_at', { ascending: false }); if (error) throw error; return (data ?? []).map(noteFromRow) }
   async createNote(content: string, tag?: string | null) { const { data, error } = await this.sb.from('wb_notes').insert({ id: genId(), content, tags: tag ? [tag] : [], pinned: false }).select().single(); if (error) throw error; return noteFromRow(data) }
   async updateNote(id: string, p: Partial<Note>) {
     // updated_at 无触发器（迁移 001 仅 insert default），本地实现会刷新它——云端必须显式写入保持双实现一致（契约测试发现）
     const { data, error } = await this.sb.from('wb_notes').update({ content: p.content, tags: p.tags, archived: p.archived, pinned: p.pinned, updated_at: new Date().toISOString() }).eq('id', id).select().single(); if (error) throw error; return noteFromRow(data) }
-  async deleteNote(id: string) { const { error } = await this.sb.from('wb_notes').delete().eq('id', id); if (error) throw error }
+  async deleteNote(id: string) { await this.remove('wb_notes',id) }
 
   async listPapers() { const { data, error } = await this.sb.from('wb_papers').select('*').order('created_at', { ascending: false }); if (error) throw error; return (data ?? []).map(paperFromRow) }
   async createPaper(input: Omit<Paper, 'id' | 'createdAt'>) {
@@ -292,7 +278,7 @@ export class SupabaseRepository implements WorkbenchRepository {
       finished_at: p.status === 'done' ? new Date().toISOString() : p.status !== undefined ? null : undefined,
     }).eq('id', id).select().single(); if (error) throw error; return paperFromRow(data)
   }
-  async deletePaper(id: string) { const { error } = await this.sb.from('wb_papers').delete().eq('id', id); if (error) throw error }
+  async deletePaper(id: string) { await this.remove('wb_papers',id) }
 
   async listFolders() { const { data, error } = await this.sb.from('wb_folders').select('*').order('sort'); if (error) throw error; return (data ?? []).map(folderFromRow) }
   async createFolder(input: FolderInput) {
@@ -303,24 +289,7 @@ export class SupabaseRepository implements WorkbenchRepository {
     const { data, error } = await this.sb.from('wb_folders').update({ name: p.name, sort: p.sort }).eq('id', id).select().single()
     if (error) throw error; return folderFromRow(data)
   }
-  async deleteFolder(id: string) {
-    // 与本地语义一致（repository-contract 防漂移）：收集子树 → 子树内资料归未分类 → 删除子树文件夹。
-    // wb_folders.parent_id 虽有 on delete cascade（002_add_folders），但 wb_papers.folder_id 无外键——
-    // 只清直属会留下指向被级联删除子文件夹的悬空资料（v1.23 架构横扫发现的 P1 漂移）。
-    const { data: all, error: fetchErr } = await this.sb.from('wb_folders').select('id, parent_id')
-    if (fetchErr) throw fetchErr
-    const children = new Set([id])
-    let grew = true
-    while (grew) {
-      grew = false
-      for (const f of all ?? []) if (children.has(String(f.parent_id)) && !children.has(String(f.id))) { children.add(String(f.id)); grew = true }
-    }
-    const ids = [...children]
-    const { error: upErr } = await this.sb.from('wb_papers').update({ folder_id: null }).in('folder_id', ids)
-    if (upErr) throw upErr
-    const { error: delErr } = await this.sb.from('wb_folders').delete().in('id', ids)
-    if (delErr) throw delErr
-  }
+  async deleteFolder(id: string) { await this.remove('wb_folders',id) }
   async moveFolder(id: string, newParentId: string | null) {
     const { data: allFolders, error: fetchErr } = await this.sb.from('wb_folders').select('id, parent_id')
     if (fetchErr) throw fetchErr
@@ -347,14 +316,17 @@ export class SupabaseRepository implements WorkbenchRepository {
     if (error) throw error
     return healthFromRow(data)
   }
-  async deleteHealthLog(id: string) { const { error } = await this.sb.from('wb_health_logs').delete().eq('id', id); if (error) throw error }
+  async deleteHealthLog(id: string) { await this.remove('wb_health_logs',id) }
 
   async listReviews() { const { data, error } = await this.sb.from('wb_reviews').select('*'); if (error) throw error; return (data ?? []).map(reviewFromRow) }
   async upsertReview(reviewDate: string, patch: { mood?: number; summary?: string; planTomorrow?: string; achievements?: string; reflection?: string; gratitude?: string; learnings?: string; score?: number | null }) {
     // 注意：迁移中 id 无默认值，insert 载荷必须带 id（质量审阅发现 I-2 修正）
     // 注意：载荷必须 snake_case（plan_tomorrow）——直接展开 patch 会把 planTomorrow 当列名触发 PGRST204 保存失败（2026-08-08 线上排障）
-    const { data, error } = await this.sb.from('wb_reviews').upsert({ id: genId(), review_date: reviewDate, mood: patch.mood, achievements: patch.achievements, reflection: patch.reflection, gratitude: patch.gratitude, learnings: patch.learnings, summary: patch.summary, plan_tomorrow: patch.planTomorrow, score: patch.score ?? null }, { onConflict: 'user_id,review_date' }).select().single()
-    if (error) throw error; return reviewFromRow(data)
+    return reviewFromRow(await this.merge('wb_reviews',{
+      id:genId(), review_date:reviewDate, mood:patch.mood, achievements:patch.achievements,
+      reflection:patch.reflection, gratitude:patch.gratitude, learnings:patch.learnings,
+      summary:patch.summary, plan_tomorrow:patch.planTomorrow, score:patch.score,
+    }))
   }
 
   async listGrowthActions() { const { data, error } = await this.sb.from('wb_growth_actions').select('*').order('sort'); if (error) throw error; return (data ?? []).map(growthFromRow) }
@@ -375,14 +347,43 @@ export class SupabaseRepository implements WorkbenchRepository {
     }).eq('id', id).select().single()
     if (error) throw error; return growthFromRow(data)
   }
-  async deleteGrowthAction(id: string) { const { error } = await this.sb.from('wb_growth_actions').delete().eq('id', id); if (error) throw error }
+  async deleteGrowthAction(id: string) { await this.remove('wb_growth_actions',id) }
 
-  async exportAll() {
-    const [tasks, planItems, habits, habitLogs, focusSessions, exams, studyGoals, notes, papers, folders, healthLogs, reviews, growthActions] = await Promise.all([
-      this.listTasks(), this.listPlanItems(), this.listHabits(), this.listHabitLogs(), this.listFocusSessions(), this.listExams(),
-      this.listStudyGoals(), this.listNotes(), this.listPapers(), this.listFolders(), this.listHealthLogs(), this.listReviews(), this.listGrowthActions(),
-    ])
-    return { tasks, planItems, habits, habitLogs, focusSessions, exams, studyGoals, notes, papers, folders, healthLogs, reviews, growthActions }
+  async exportAll(): Promise<BackupTables> {
+    const {data,error}=await this.sb.rpc('wb_export_snapshot')
+    if (error?.message==='snapshot limit') throw Error('备份超出 8 MiB 或单表 10000 条，未生成文件。')
+    if (error || !data?.snapshot || !data.counts) throw Error('未能取得完整云端快照，请检查网络和数据库版本。')
+    const {snapshot,counts}=data
+    const invalid=()=>Error('快照表、归属或计数异常，已停止导出。')
+    const keys=Object.values(TABLES)
+    if (Object.keys(snapshot).length!==keys.length || Object.keys(counts).length!==keys.length) throw invalid()
+    function rows(name: keyof BackupTables): Row[] {
+      const table=TABLES[name], list:Row[]=snapshot[table]
+      if (!Array.isArray(list) || list.length!==counts[table] || list.length>10000 ||
+        list.some(r=>!r || typeof r!=='object' || 'user_id' in r || 'userId' in r ||
+          (name==='planItems' ? typeof r.task_id!=='string' : typeof r.id!=='string'))) throw invalid()
+      return list
+    }
+    return {
+      tasks:rows('tasks').map(r=>({...taskFromRow(r),completedAt:r.completed_at as string|null,focusDate:r.focus_date as string|null})),
+      planItems:rows('planItems').map(r=>({...planItemFromRow(r),doneAt:r.done_at as string|null})), habits:rows('habits').map(habitFromRow),
+      habitLogs:rows('habitLogs').map(logFromRow), focusSessions:rows('focusSessions').map(focusFromRow),
+      exams:rows('exams').map(examFromRow),
+      studyGoals:rows('studyGoals').map(r=>({...goalFromRow(r),completedAt:r.completed_at as string|null,createdAt:r.created_at as string})),
+      notes:rows('notes').map(r=>({...noteFromRow(r),tag:r.tag as string|null})),
+      papers:rows('papers').map(r=>({...paperFromRow(r),finishedAt:r.finished_at as string|null,fileUrl:r.file_url as string|null})),
+      folders:rows('folders').map(r=>({...folderFromRow(r),createdAt:r.created_at as string})),
+      healthLogs:rows('healthLogs').map(healthFromRow), reviews:rows('reviews').map(reviewFromRow),
+      growthActions:rows('growthActions').map(r=>{
+        const action=growthFromRow(r)
+        for (const field of ['steps','targets'] as const) {
+          let values: unknown
+          try { values=JSON.parse(String(r[field])) } catch { throw invalid() }
+          if (!Array.isArray(values) || values.some(x=>typeof x!=='string')) throw invalid()
+        }
+        return action
+      }),
+    }
   }
 
   async importAll(tables: BackupTables) {
@@ -391,7 +392,8 @@ export class SupabaseRepository implements WorkbenchRepository {
       if (!Array.isArray(tables[key])) throw Error('备份缺少业务表，未提交恢复。')
       snapshot[TABLES[key]]=toSnake(key,tables[key])
     }
-    const {data,error}=await this.sb.rpc('wb_restore_snapshot',{snapshot})
+    const counts=Object.fromEntries(Object.entries(snapshot).map(([key,rows])=>[key,rows.length]))
+    const {data,error}=await this.sb.rpc('wb_restore_snapshot_v2',{snapshot,counts})
     if (error?.code==='42501') throw Error('未在授权恢复窗口内，或当前账号无权限。')
     if (error?.code==='P0001') throw Error('数据库已拒绝恢复，原数据保持不变。请核对备份与待处理批次。')
     if (error || data!==true) throw Error('无法确认恢复结果。请先刷新核对数据，不要重复导入。')

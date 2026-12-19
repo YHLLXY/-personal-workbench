@@ -76,3 +76,11 @@ it.each([
 ])('覆盖前拒绝跨表不一致、错误类型或外部归属 %#',patch=>{
   expect(validateBackup(buildBackup({...sample,...patch} as typeof sample,'cloud')).ok).toBe(false)
 })
+
+it('旧版本、缺计数或整行消失时禁止覆盖，计数不从收到的行回填',()=>{
+  const file=buildBackup(sample,'cloud')
+  expect(validateBackup({...file,version:1}).ok).toBe(false)
+  expect(validateBackup({...file,counts:undefined}).ok).toBe(false)
+  expect(validateBackup({...file,tables:{...sample,notes:[]}}).ok).toBe(false)
+  expect(validateBackup({...file,counts:{...file.counts,tasks:2}}).ok).toBe(false)
+})

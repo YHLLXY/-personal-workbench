@@ -97,7 +97,7 @@ it('响应丢失后核对，编辑和删除后再查或同键重放均不重建'
   const {payload,ids}=await wire(key)
   await submit(key,payload)
   await db.query("update public.wb_tasks set title='改过' where id=$1",[ids[0]])
-  await db.query("delete from public.wb_tasks where id=$1",[ids[1]])
+  await db.query("select public.wb_delete_item('wb_tasks',$1)",[ids[1]])
   const expected={status:'created',ids}
   expect(await lookup(key)).toEqual(expected)
   const reordered=payload.map(row=>Object.fromEntries(Object.entries(row).reverse().filter(([,v])=>v!==null)))
@@ -233,7 +233,7 @@ it('第二行主键冲突导致数据库报错，第一行和回执一起回滚'
   expect(await count()).toBe(1)
   expect(await value<string>('title from public.wb_tasks')).toBe('已有')
   expect(await lookup(key)).toEqual({status:'pending'})
-  await db.query('delete from public.wb_tasks where id=$1',[ids[1]])
+  await db.query("select public.wb_delete_item('wb_tasks',$1)",[ids[1]])
   expect(await submit(key,payload)).toEqual({status:'created',ids})
   expect(await count()).toBe(2)
 })
@@ -264,7 +264,7 @@ it('空库恢复任务与计划，第二表约束失败时由同一事务恢复�
     'tasks',(select jsonb_agg(to_jsonb(t)-'user_id' order by id) from public.wb_tasks t),
     'plans',(select jsonb_agg(to_jsonb(p)-'user_id' order by task_id) from public.wb_plan_items p))`)
   const restore=async(data:{tasks:Wire[],plans:Wire[]})=>{
-    await db.exec('delete from public.wb_tasks; delete from public.wb_plan_items')
+    await db.exec("select public.wb_delete_item('wb_tasks',id) from public.wb_tasks; select public.wb_delete_item('wb_plan_items',task_id,plan_date) from public.wb_plan_items")
     for(const row of data.tasks){
       await db.query(`insert into public.wb_tasks select (jsonb_populate_record(null::public.wb_tasks,
         $1::jsonb || jsonb_build_object('user_id',auth.uid()))).*`,[JSON.stringify(row)])
@@ -278,7 +278,7 @@ it('空库恢复任务与计划，第二表约束失败时由同一事务恢复�
   expect(backup.tasks).toHaveLength(2)
   expect(backup.plans).toHaveLength(1)
   expect(JSON.stringify(backup)).not.toMatch(/digest|receipt|其他用户|user_id/)
-  await db.exec('delete from public.wb_tasks; delete from public.wb_plan_items')
+  await db.exec("select public.wb_delete_item('wb_tasks',id) from public.wb_tasks; select public.wb_delete_item('wb_plan_items',task_id,plan_date) from public.wb_plan_items")
   expect(await count()).toBe(0)
   await restore(backup)
   expect(await snapshot()).toEqual(backup)
@@ -426,8 +426,9 @@ it('13 表整批恢复、末表失败回滚、授权一次有效，另一账号�
   rpc.mockResolvedValueOnce({data:true})
   await new SupabaseRepository().importAll(data)
   const [name,{snapshot}]=rpc.mock.calls.at(-1)!
-  expect(name).toBe('wb_restore_snapshot')
-  const restore=(body:unknown)=>value('public.wb_restore_snapshot($1::jsonb)',[JSON.stringify(body)])
+  expect(name).toBe('wb_restore_snapshot_v2')
+  const restore=(body:Record<string,unknown[]>)=>value('public.wb_restore_snapshot_v2($1::jsonb,$2::jsonb)',
+    [JSON.stringify(body),JSON.stringify(Object.fromEntries(Object.entries(body).map(([name,rows])=>[name,rows?.length])))])
   const allow=()=>admin("update wb_batch.access set writing=false,restore_until=clock_timestamp()+interval '5 minutes'")
   await rejected(()=>restore(snapshot),/insufficient_privilege/)
   await allow()
@@ -462,10 +463,10 @@ it('13 表整批恢复、末表失败回滚、授权一次有效，另一账号�
 it('未决批次与恢复互斥，匿名和未授权账号不可执行恢复',async()=>{
   const key=await issue()
   await admin("update wb_batch.access set writing=false,restore_until=clock_timestamp()+interval '1 minute'")
-  await rejected(()=>value("public.wb_restore_snapshot('{}')"),/restore rejected/)
+  await rejected(()=>value("public.wb_restore_snapshot_v2('{}','{}')"),/restore rejected/)
   expect(await lookup(key)).toEqual({status:'pending'})
   await db.exec('reset role; set local role anon')
-  await rejected(()=>value("public.wb_restore_snapshot('{}')"),/permission denied/)
+  await rejected(()=>value("public.wb_restore_snapshot_v2('{}','{}')"),/permission denied/)
 })
 it('跨账号依赖禁止级联删除，失败不暴露内容',async()=>{
   await db.exec("insert into public.wb_habits(id,name) values('ha','甲')")
@@ -475,14 +476,14 @@ it('跨账号依赖禁止级联删除，失败不暴露内容',async()=>{
   await admin("update wb_batch.access set writing=false,restore_until=clock_timestamp()+interval '1 minute'")
   rpc.mockResolvedValueOnce({data:true})
   await new SupabaseRepository().importAll(sample)
-  const {snapshot}=rpc.mock.calls.at(-1)![1]
-  await rejected(()=>value('public.wb_restore_snapshot($1::jsonb)',[JSON.stringify(snapshot)]),/restore rejected/)
+  const {snapshot,counts}=rpc.mock.calls.at(-1)![1]
+  await rejected(()=>value('public.wb_restore_snapshot_v2($1::jsonb,$2::jsonb)',[JSON.stringify(snapshot),JSON.stringify(counts)]),/restore rejected/)
   expect(await value('name from public.wb_habits')).toBe('甲')
   await login(b)
   expect(await value('id from public.wb_habit_logs')).toBe('lb')
 })
 
-it('候选库只开放六个受控入口，旧批次签名缺失，私有清理不能由应用调用', async () => {
+it('候选库九个受控入口，旧批次签名缺失，私有清理不能由应用调用', async () => {
   const roles = await db.query(`
     select p.proname, p.prosecdef, p.proconfig,
       has_function_privilege('anon',p.oid,'execute') as anonymous,
@@ -490,11 +491,11 @@ it('候选库只开放六个受控入口，旧批次签名缺失，私有清理�
     from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname='public' and p.proname in (
       'wb_issue_batch_v2','wb_submit_batch_v2','wb_lookup_batch_v2','wb_task_ai_ready',
-      'wb_claim_task_analysis','wb_restore_snapshot','wb_create_task_batch','wb_task_batch_receipt')
+      'wb_claim_task_analysis','wb_restore_snapshot_v2','wb_export_snapshot','wb_merge_item','wb_delete_item','wb_create_task_batch','wb_task_batch_receipt')
     order by p.proname`)
-  expect(roles.rows).toEqual(['wb_claim_task_analysis','wb_issue_batch_v2','wb_lookup_batch_v2',
-    'wb_restore_snapshot','wb_submit_batch_v2','wb_task_ai_ready'].map(proname => ({
-    proname, prosecdef: true, proconfig: ['search_path=""'], anonymous: false, member: true,
+  expect(roles.rows).toEqual(['wb_claim_task_analysis','wb_delete_item','wb_export_snapshot','wb_issue_batch_v2','wb_lookup_batch_v2','wb_merge_item',
+    'wb_restore_snapshot_v2','wb_submit_batch_v2','wb_task_ai_ready'].map(proname => ({
+    proname, prosecdef: !['wb_export_snapshot','wb_merge_item'].includes(proname), proconfig: ['search_path=""'], anonymous: false, member: true,
   })))
   await rejected(() => db.query('select wb_batch.cleanup()'), /permission denied/)
   await rejected(() => db.query("select public.wb_create_task_batch('old','[]')"), /does not exist/)

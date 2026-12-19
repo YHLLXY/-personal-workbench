@@ -4,6 +4,8 @@ import { assertNoCycle } from './folder-tree'
 import { trimPlanItems } from '../day-plan'
 
 const PREFIX = 'wb:'
+const backupKeys = ['tasks','planItems','habits','habitLogs','focusSessions','exams','studyGoals',
+  'notes','papers','folders','healthLogs','reviews','growthActions'] as const satisfies readonly (keyof BackupTables)[]
 
 // 整表读改写必须在同一把同源锁内完成，摘要运算留在锁外。
 function taskAccess<T>(operation: () => T): Promise<T> {
@@ -123,8 +125,8 @@ export class LocalRepository implements WorkbenchRepository {
     return taskAccess(() => {
       const rows = read<Task>('tasks')
       const i = rows.findIndex(r => r.id === task.id)
-      if (i >= 0) rows[i] = task
-      else rows.unshift(task)
+      if (i >= 0) return rows[i]
+      rows.unshift(task)
       write('tasks', rows)
       return task
     })
@@ -314,45 +316,43 @@ export class LocalRepository implements WorkbenchRepository {
   async updateGrowthAction(id: string, p: Partial<GrowthAction>) { return patch<GrowthAction>('growthActions', id, p) }
   async deleteGrowthAction(id: string) { remove('growthActions', id) }
 
-  async exportAll() {
-    const [tasks, planItems, habits, habitLogs, focusSessions, exams, studyGoals, notes, papers, folders, healthLogs, reviews, growthActions] = await Promise.all([
-      this.listTasks(), this.listPlanItems(), this.listHabits(), this.listHabitLogs(), this.listFocusSessions(), this.listExams(),
-      this.listStudyGoals(), this.listNotes(), this.listPapers(), this.listFolders(), this.listHealthLogs(), this.listReviews(), this.listGrowthActions(),
-    ])
-    return { tasks, planItems, habits, habitLogs, focusSessions, exams, studyGoals, notes, papers, folders, healthLogs, reviews, growthActions }
+  async exportAll(): Promise<BackupTables> {
+    // 列表读取时可降级，备份必须能区分空表与损坏的存储。
+    return taskAccess(() => {
+      const entries = backupKeys.map(key => {
+        const raw = localStorage.getItem(PREFIX + key)
+        let rows: unknown
+        try { rows = JSON.parse(raw ?? '[]') } catch { throw Error('本地数据损坏，未生成备份。') }
+        if (!Array.isArray(rows)) throw Error('本地数据格式异常，未生成备份。')
+        return [key, rows] as const
+      })
+      return Object.fromEntries(entries) as unknown as BackupTables
+    })
   }
 
   async importAll(tables: BackupTables) {
     return taskAccess(() => {
-      // 快照旧数据（仅 wb: 前缀，不动其他应用 key）
-      const snapshot = new Map<string, string>()
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i)
-        if (k && k.startsWith(PREFIX)) snapshot.set(k, localStorage.getItem(k) ?? '')
-      }
+      if (backupKeys.some(key => !Array.isArray(tables[key]))) throw Error('备份缺少业务表，未覆盖。')
+      // 仅恢复已写入的业务表，不清除回执、订阅或偏好。写入前完成序列化。
+      const changes = backupKeys.map(name => {
+        const key = PREFIX + name
+        return { key, before: localStorage.getItem(key), after: JSON.stringify(tables[name]) }
+      })
+      let written = 0
       try {
-        const entries: Array<[string, unknown[]]> = [
-          ['tasks', tables.tasks], ['planItems', tables.planItems ?? []], ['habits', tables.habits], ['habitLogs', tables.habitLogs],
-          ['focusSessions', tables.focusSessions], ['exams', tables.exams],
-          // ?? [] 守卫：旧备份文件没有 studyGoals 等新 key 时按空表处理，不抛错
-          ['studyGoals', tables.studyGoals ?? []], ['notes', tables.notes],
-          ['papers', tables.papers], ['folders', tables.folders], ['healthLogs', tables.healthLogs],
-          ['reviews', tables.reviews], ['growthActions', tables.growthActions ?? []],
-        ]
-        for (const [key, rows] of entries) localStorage.setItem(PREFIX + key, JSON.stringify(rows))
-      } catch (err) {
-        // 回滚：清除全部 wb: 前缀 key，恢复快照（恢复失败仅记录，不掩盖原始错误）
-        try {
-          const toRemove: string[] = []
-          for (let i = 0; i < localStorage.length; i++) {
-            const k = localStorage.key(i)
-            if (k && k.startsWith(PREFIX)) toRemove.push(k)
-          }
-          for (const k of toRemove) localStorage.removeItem(k)
-          for (const [k, v] of snapshot) localStorage.setItem(k, v)
-        } catch (restoreErr) {
-          console.error('导入失败后快照恢复失败', restoreErr)
+        for (const {key,after} of changes) {
+          localStorage.setItem(key,after)
+          written++
         }
+      } catch (err) {
+        let incomplete = false
+        for (const {key,before} of changes.slice(0,written).reverse()) {
+          try {
+            if (before === null) localStorage.removeItem(key)
+            else localStorage.setItem(key,before)
+          } catch { incomplete = true }
+        }
+        if (incomplete) throw Error('本机恢复中断，部分数据未能回滚。请保留原备份并停止编辑。')
         throw err
       }
     })

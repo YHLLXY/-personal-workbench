@@ -2,7 +2,7 @@ import type { BackupTables } from './db/types'
 import { repository, isCloudMode } from './db'
 
 export const BACKUP_APP = 'personal-workbench'
-export const BACKUP_VERSION = 1
+export const BACKUP_VERSION = 2
 
 /** 备份文件（导出下载 / 导入校验的载体） */
 export interface BackupFile {
@@ -10,13 +10,15 @@ export interface BackupFile {
   version: number
   exportedAt: string
   mode: 'local' | 'cloud'
+  counts: Record<string, number>
   tables: BackupTables
 }
 
 const TABLE_KEYS = ['tasks', 'habits', 'habitLogs', 'focusSessions', 'exams', 'studyGoals', 'notes', 'papers', 'folders', 'healthLogs', 'reviews', 'growthActions'] as const
 
 export function buildBackup(tables: BackupTables, mode: 'local' | 'cloud'): BackupFile {
-  return { app: BACKUP_APP, version: BACKUP_VERSION, exportedAt: new Date().toISOString(), mode, tables }
+  const counts = Object.fromEntries(Object.entries(tables).map(([name, rows]) => [name, rows?.length]))
+  return { counts, app: BACKUP_APP, version: BACKUP_VERSION, exportedAt: new Date().toISOString(), mode, tables }
 }
 
 function validDay(value: unknown) {
@@ -75,6 +77,10 @@ function validBusinessRows(t:BackupTables) {
     }
     for(const id of path) visited.add(id)
   }
+  if (t.tasks.some(r=>r.focusDate!=null&&!text(r.focusDate)) ||
+      t.papers.some(r=>r.fileUrl!=null&&!text(r.fileUrl)) ||
+      t.notes.some(r=>r.tag!=null&&!text(r.tag)) ||
+      [...t.folders,...t.studyGoals].some(r=>r.createdAt!==undefined&&!stamp(r.createdAt))) return false
   return t.habits.every(h=>nonBlank(h.name)&&text(h.icon)&&text(h.color)&&int(h.targetPerDay)&&typeof h.active==='boolean'&&stamp(h.createdAt))
     && t.habitLogs.every(l=>habits.has(l.habitId)&&validDay(l.logDate)&&int(l.count))
     && unique(t.habitLogs.map(l=>l.habitId+'/'+l.logDate))
@@ -104,8 +110,11 @@ export function validateBackup(raw: unknown): { ok: true; tables: BackupTables }
   if (obj.version !== BACKUP_VERSION || !obj.tables || typeof obj.tables !== 'object') return { ok: false, reason: 'corrupt' }
   const tables = obj.tables as Record<string, unknown>
   if (Object.keys(tables).length!==13 || !Array.isArray(tables.planItems)) return {ok:false,reason:'corrupt'}
-  for (const rows of Object.values(tables)) {
-    if (!Array.isArray(rows) || rows.length>10000 || rows.some(r=>!r||typeof r!=='object'||'user_id' in r||'userId' in r)) return {ok:false,reason:'corrupt'}
+  if (!obj.counts || typeof obj.counts !== 'object' || Array.isArray(obj.counts) || Object.keys(obj.counts).length !== 13 ||
+    !stamp(obj.exportedAt) || (obj.mode !== 'cloud' && obj.mode !== 'local')) return {ok:false,reason:'corrupt'}
+  for (const [name,rows] of Object.entries(tables)) {
+    if (!Array.isArray(rows) || (obj.counts as Record<string,unknown>)[name] !== rows.length) return {ok:false,reason:'corrupt'}
+    if (rows.length>10000 || rows.some(r=>!r||typeof r!=='object'||'user_id' in r||'userId' in r)) return {ok:false,reason:'corrupt'}
   }
   for (const k of TABLE_KEYS) if (!Array.isArray(tables[k]) || !uniqueRows(tables[k])) return { ok: false, reason: 'corrupt' }
   if (!validTasks(tables.tasks as BackupTables['tasks']) ||
@@ -134,7 +143,10 @@ export function backupFileName(d: Date = new Date()): string {
 export async function downloadBackupFile(): Promise<void> {
   const tables = await repository.exportAll()
   const file = buildBackup(tables, isCloudMode ? 'cloud' : 'local')
-  const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' })
+  if (!validateBackup(file).ok) throw Error('备份数据不完整或不符合恢复要求，未生成文件。')
+  if (!Object.values(file.counts).some(Boolean)) throw Error('没有可备份的数据。')
+  const blob = new Blob([JSON.stringify(file)], { type: 'application/json' })
+  if (blob.size > backupLimit) throw Error('备份超过 8 MiB，未生成文件。')
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url

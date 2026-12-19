@@ -66,7 +66,7 @@ export function CommandPalette() {
             run: () => {
               close()
               downloadBackupFile()
-                .then(() => toast.success('已导出备份文件'))
+                .then(() => toast.success('备份已校验，请确认文件已下载'))
                 .catch(err => toast.error(`导出失败：${err instanceof Error ? err.message : '未知错误'}`))
             },
           },

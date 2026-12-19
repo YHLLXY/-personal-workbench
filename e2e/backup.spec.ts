@@ -1,0 +1,36 @@
+import { test, expect } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+
+test('设置页新版备份计数与内容一致，旧版和丢行不能覆盖本机',async({page})=>{
+  await page.route('**/api/**',route=>route.abort())
+  await page.addInitScript(()=>{
+    localStorage.setItem('wb-onboarded','1')
+    localStorage.setItem('wb-boot-skip','1')
+    sessionStorage.setItem('wb:daily-summary-shown','1')
+  })
+  await page.goto('/tasks')
+  await page.getByLabel('快速添加任务').fill('校验备份#学习')
+  await page.getByLabel('保存快速任务').click()
+  await expect(page.locator('[data-flip-id]').filter({hasText:'校验备份'})).toBeVisible()
+  await page.goto('/settings')
+  const completed=page.waitForEvent('download')
+  await page.getByRole('button',{name:'导出',exact:true}).click()
+  const file=JSON.parse(await readFile(await (await completed).path(),'utf8'))
+  expect(file.version).toBe(2)
+  expect(Object.keys(file.counts)).toHaveLength(13)
+  expect(file.counts.tasks).toBe(1)
+  expect(file.tables.tasks[0].title).toBe('校验备份')
+  const upload=page.locator('input[type=file][accept=".json"]')
+  const send=async(data:unknown)=>upload.setInputFiles({name:'test.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))})
+  let confirms=0
+  page.on('dialog',async d=>{confirms++;await d.accept()})
+  await send({...file,version:1})
+  await expect(page.getByText(/旧备份没有完整性计数/)).toBeVisible()
+  await send({...file,tables:{...file.tables,tasks:[]}})
+  await expect(page.getByText(/备份缺表/)).toBeVisible()
+  expect(confirms).toBe(0)
+  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('wb:tasks')!)[0].title)).toBe('校验备份')
+  await send(file)
+  await expect(page.getByText('导入成功，数据已恢复')).toBeVisible()
+  expect(confirms).toBe(1)
+})

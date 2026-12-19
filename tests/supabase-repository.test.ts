@@ -83,7 +83,10 @@ const { insertCalls, upsertCalls, deleteCalls, updateCalls, mockTable, setRows }
 
 const restore=vi.hoisted(()=>vi.fn())
 vi.mock('@supabase/supabase-js', () => ({
-  createClient: vi.fn(() => ({ rpc:restore, from: vi.fn((name: string) => mockTable(name)), auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'u1' } }, error: null }) } }) as unknown as SupabaseClient),
+  createClient: vi.fn(() => ({ rpc:vi.fn((name:string,args:{kind:string;item:Record<string,unknown>})=>{
+    if(name==="wb_merge_item"){upsertCalls.push({table:args.kind,payload:args.item});return {data:args.item}}
+    return restore(name,args)
+  }), from: vi.fn((name: string) => mockTable(name)), auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'u1' } }, error: null }) } }) as unknown as SupabaseClient),
 }))
 
 import { SupabaseRepository } from '../src/lib/db/supabase-repository'
@@ -179,7 +182,22 @@ describe('SupabaseRepository', () => {
       setRows('wb_folders', [{ id: 'f1', name: '机器学习', parent_id: null, sort: 1 }])
       setRows('wb_papers', [{ id: 'p1', title: '论文', authors: 'a', arxiv_id: null, url: null, status: 'want', rating: null, note: null, created_at: '2026-08-01T00:00:00.000Z' }])
       setRows('wb_study_goals', [{ id: 'g1', title: '背单词', target: 50, progress: 20, deadline: null, status: 'active', note: null, created_at: '2026-08-01T00:00:00.000Z' }])
+      const snapshot:Record<string,unknown[]>={}
+      for(const name of ["tasks","plan_items","habits","habit_logs","focus_sessions","exams","study_goals","notes","papers","folders","health_logs","reviews","growth_actions"]){
+        const res=await mockTable('wb_'+name).select() as {data:unknown[]}
+        snapshot['wb_'+name]=res.data
+      }
+      const counts=Object.fromEntries(Object.entries(snapshot).map(([name,rows])=>[name,rows.length]))
+      restore.mockResolvedValueOnce({data:{snapshot,counts}})
       const tables = await repo.exportAll()
+      expect(restore).toHaveBeenCalledWith('wb_export_snapshot',undefined)
+      restore.mockResolvedValueOnce({data:{snapshot,counts:{...counts,wb_tasks:2}}})
+      await expect(repo.exportAll()).rejects.toThrow('停止导出')
+      restore.mockResolvedValueOnce({data:{snapshot:{...snapshot,wb_tasks:[{id:'t1',user_id:'other'}]},counts}})
+      await expect(repo.exportAll()).rejects.toThrow('停止导出')
+      restore.mockResolvedValueOnce({error:{code:'network'}})
+      await expect(repo.exportAll()).rejects.toThrow('完整云端快照')
+      restore.mockClear()
       expect(tables.tasks[0].title).toBe('任务')
       expect(tables.folders[0]).toEqual({ id: 'f1', name: '机器学习', parentId: null, sort: 1 })
       expect(tables.papers[0].type).toBe('paper')
@@ -192,7 +210,7 @@ describe('SupabaseRepository', () => {
       restore.mockResolvedValueOnce({data:true})
       await repo.importAll(sample)
       const [name,{snapshot}]=restore.mock.calls.at(-1)!
-      expect(name).toBe('wb_restore_snapshot')
+      expect(name).toBe('wb_restore_snapshot_v2')
       expect(Object.keys(snapshot)).toHaveLength(13)
       expect(snapshot.wb_tasks[0]).toMatchObject({id:'t1',due_date:'2026-08-05'})
       restore.mockResolvedValueOnce({error:{code:'network'}})

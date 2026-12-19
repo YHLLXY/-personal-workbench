@@ -143,7 +143,37 @@ function fakeSupabase(): SupabaseClient {
   }
   const receipts = new Map<string,Row[]>()
   const issued=new Set<string>()
-  async function rpc(name:string,{k,payload}:{k?:string;payload?:Row[]}={}) {
+  async function rpc(name:string,args:{k?:string;payload?:Row[];kind?:string;item?:Row;item_id?:string;day_key?:string}={}) {
+    const {k,payload,kind,item,item_id,day_key}=args
+    if(name==='wb_merge_item' && kind && item){
+      const keys:Record<string,string[]>={wb_tasks:['id'],wb_reviews:['review_date'],wb_habit_logs:['habit_id','log_date'],wb_plan_items:['plan_date','task_id']}
+      const clean=dropUndefined(item)
+      const row=rowsOf(kind).find(r=>keys[kind].every(key=>r[key]===clean[key]))
+      if(row){
+        if(kind!=='wb_tasks') Object.assign(row,clean,{id:row.id})
+        return {data:row,error:null}
+      }
+      const created=withDefaults(kind,clean)
+      rowsOf(kind).push(created)
+      return {data:created,error:null}
+    }
+    if(name==='wb_delete_item' && kind && item_id){
+      const ids=new Set([item_id])
+      if(kind==='wb_folders'){
+        let size=0
+        while(size!==ids.size){
+          size=ids.size
+          for(const f of rowsOf(kind)) if(ids.has(String(f.parent_id))) ids.add(String(f.id))
+        }
+        for(const p of rowsOf('wb_papers')) if(ids.has(String(p.folder_id))) p.folder_id=null
+      }
+      if(kind==='wb_habits'){
+        db.wb_habit_logs=rowsOf('wb_habit_logs').filter(l=>l.habit_id!==item_id)
+        applyUpdate('wb_growth_actions',{habit_id:null},'habit_id',item_id)
+      }
+      db[kind]=rowsOf(kind).filter(r=>kind==='wb_plan_items'?r.plan_date!==day_key||r.task_id!==item_id:!ids.has(String(r.id)))
+      return {data:true,error:null}
+    }
     if (name==='wb_issue_batch_v2') {
       const data=crypto.randomUUID()
       issued.add(data)

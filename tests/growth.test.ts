@@ -108,10 +108,12 @@ describe('备份闭环含 growthActions', () => {
     expect(list[0].steps).toEqual(['a', 'b'])
   })
 
-  it('旧备份文件缺 growthActions 时导入不抛错（?? [] 守卫）', async () => {
+  it('备份缺 growthActions 时拒绝覆盖已有行动', async () => {
     const repo = new LocalRepository()
+    await repo.createGrowthAction({ no:1, title:'记录', emoji:'🌱', category:'学习', why:'练习', steps:[], targets:[], verify:'完成' })
     const oldBackup = await repo.exportAll()
     delete (oldBackup as Partial<typeof oldBackup>).growthActions
-    await expect(repo.importAll(oldBackup)).resolves.toBeUndefined()
+    await expect(repo.importAll(oldBackup)).rejects.toThrow('缺少')
+    expect(await repo.listGrowthActions()).toHaveLength(1)
   })
 })

@@ -8,6 +8,7 @@ export interface TaskRepeat {
 export interface ChecklistItem { id: string; text: string; done: boolean }
 
 export interface Task {
+  focusDate?: string | null // 仅持久化原始列，不参与今日口径
   id: string
   title: string
   focus: boolean
@@ -75,9 +76,10 @@ export interface Exam {
 }
 export interface ExamInput { title: string; examDate: string; examTime?: string | null; subject?: string | null; note?: string | null }
 
-export interface Note { id: string; content: string; tags: string[]; archived: boolean; pinned: boolean; createdAt: string; updatedAt: string }
+export interface Note { tag?: string | null; id: string; content: string; tags: string[]; archived: boolean; pinned: boolean; createdAt: string; updatedAt: string }
 
 export interface Paper {
+  fileUrl?: string | null
   id: string; title: string; authors: string; arxivId: string | null; url: string | null; status: 'want' | 'reading' | 'done'; rating: number | null; note: string | null; createdAt: string
   // v1.1 资料库扩展（可选——兼容旧数据与旧调用）
   type?: 'paper' | 'note'
@@ -90,7 +92,7 @@ export interface Paper {
   source?: string | null
 }
 
-export interface Folder { id: string; name: string; parentId: string | null; sort: number }
+export interface Folder { createdAt?: string; id: string; name: string; parentId: string | null; sort: number }
 export interface FolderInput { name: string; parentId?: string | null }
 
 export interface HealthLog { id: string; logDate: string; type: 'weight' | 'sleep' | 'exercise'; value: number }
@@ -112,6 +114,7 @@ export interface Review {
 
 /** 学习目标：进度条 + 截止日 + 完成归档（v1.5 学习管理增强） */
 export interface StudyGoal {
+  createdAt?: string
   id: string
   title: string
   target: number      // 目标量（默认 100）
@@ -269,9 +272,7 @@ export interface WorkbenchRepository {
   importAll(tables: BackupTables): Promise<void>
 }
 
-/** 备份的 13 张表数据（导出/导入闭环的载体）。
- *  planItems 是 v1.35 新增的表：旧备份文件里没有它，`validateBackup` 会把缺省补成 []，
- *  所以它**不能**进 backup.ts 的必需表清单（否则所有旧备份都会被判 corrupt）。 */
+/** v2 备份要求全部 13 表，离线文件不包含账号。 */
 export interface BackupTables {
   tasks: Task[]
   planItems: PlanItem[]

@@ -289,19 +289,25 @@ describe('学习目标（v1.5）', () => {
     expect(await repo.listStudyGoals()).toHaveLength(0)
   })
 
-  it('importAll 兼容旧备份：缺 studyGoals key 不报错且置空', async () => {
+  it('缺表时拒绝恢复，保留原有目标', async () => {
     await repo.createStudyGoal({ title: '将被覆盖' })
     const legacy = {
       tasks: [], habits: [], habitLogs: [], focusSessions: [], exams: [], notes: [], papers: [], folders: [], healthLogs: [], reviews: [],
     } as unknown as import('../src/lib/db/types').BackupTables
-    await repo.importAll(legacy)
-    expect(await repo.listStudyGoals()).toEqual([])
+    await expect(repo.importAll(legacy)).rejects.toThrow('缺少')
+    expect(await repo.listStudyGoals()).toHaveLength(1)
   })
 })
 
 describe('exportAll / importAll', () => {
   let repo: LocalRepository
   beforeEach(() => { localStorage.clear(); repo = new LocalRepository() })
+
+  it('损坏的本地表不能按零条导出',async()=>{
+    localStorage.setItem('wb:notes','[')
+    await expect(repo.exportAll()).rejects.toThrow('未生成备份')
+    expect(localStorage.getItem('wb:notes')).toBe('[')
+  })
 
   it('exportAll 导出 13 张表，往返 importAll 后数据一致', async () => {
     const t = await repo.createTask({ title: '备份我' })
@@ -351,7 +357,9 @@ describe('exportAll / importAll', () => {
   it('写入中途失败（QuotaExceededError）时回滚旧数据', async () => {
     await repo.createTask({ title: '旧任务' })
     const before = await repo.exportAll()
-    // 写入第 2 个 key（wb:habits）时抛 QuotaExceededError，模拟超限；其余 key 走真实实现
+    localStorage.setItem('wb:batch-v2:example','pending')
+    const removed = vi.spyOn(Storage.prototype, 'removeItem')
+    // 写入 wb:habits时抛 QuotaExceededError，模拟超限；其余 key 走真实实现
     const realSetItem = Storage.prototype.setItem
     const spy = vi.spyOn(Storage.prototype, 'setItem')
     spy.mockImplementation(function (this: Storage, key: string, value: string) {
@@ -360,6 +368,8 @@ describe('exportAll / importAll', () => {
     })
     await expect(repo.importAll({ tasks: [], planItems: [], habits: [], habitLogs: [], focusSessions: [], exams: [], studyGoals: [], notes: [], papers: [], folders: [], healthLogs: [], reviews: [], growthActions: [] })).rejects.toThrow()
     spy.mockRestore()
+    expect(removed).not.toHaveBeenCalledWith('wb:batch-v2:example')
+    removed.mockRestore()
     expect(await repo.exportAll()).toEqual(before)
   })
   it('AI 日报：本地模式恒为空（生成链路只在服务端）', async () => {
